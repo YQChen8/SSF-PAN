@@ -1,0 +1,16 @@
+/home/zhijun/myProjects/grandprix/bridge/install/_setup_util.py
+/home/zhijun/myProjects/grandprix/bridge/install/env.sh
+/home/zhijun/myProjects/grandprix/bridge/install/setup.bash
+/home/zhijun/myProjects/grandprix/bridge/install/local_setup.bash
+/home/zhijun/myProjects/grandprix/bridge/install/setup.sh
+/home/zhijun/myProjects/grandprix/bridge/install/local_setup.sh
+/home/zhijun/myProjects/grandprix/bridge/install/setup.zsh
+/home/zhijun/myProjects/grandprix/bridge/install/local_setup.zsh
+/home/zhijun/myProjects/grandprix/bridge/install/.rosinstall
+/home/zhijun/myProjects/grandprix/bridge/install/lib/pkgconfig/carla_manual_control.pc
+/home/zhijun/myProjects/grandprix/bridge/install/share/carla_manual_control/cmake/carla_manual_controlConfig.cmake
+/home/zhijun/myProjects/grandprix/bridge/install/share/carla_manual_control/cmake/carla_manual_controlConfig-version.cmake
+/home/zhijun/myProjects/grandprix/bridge/install/share/carla_manual_control/package.xml
+/home/zhijun/myProjects/grandprix/bridge/install/lib/carla_manual_control/carla_manual_control.py
+/home/zhijun/myProjects/grandprix/bridge/install/share/carla_manual_control/launch/carla_manual_control.launch
+/home/zhijun/myProjects/grandprix/bridge/install/share/carla_manual_control/launch/carla_manual_control.launch.py

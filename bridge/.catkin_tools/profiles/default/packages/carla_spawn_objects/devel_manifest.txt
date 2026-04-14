@@ -1,0 +1,6 @@
+carla_spawn_objects
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_spawn_objects/cmake.lock /home/zhijun/myProjects/grandprix/bridge/devel/./cmake.lock
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_spawn_objects/share/carla_spawn_objects/cmake/carla_spawn_objectsConfig.cmake /home/zhijun/myProjects/grandprix/bridge/devel/share/carla_spawn_objects/cmake/carla_spawn_objectsConfig.cmake
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_spawn_objects/share/carla_spawn_objects/cmake/carla_spawn_objectsConfig-version.cmake /home/zhijun/myProjects/grandprix/bridge/devel/share/carla_spawn_objects/cmake/carla_spawn_objectsConfig-version.cmake
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_spawn_objects/lib/python3/dist-packages/carla_spawn_objects/__init__.py /home/zhijun/myProjects/grandprix/bridge/devel/lib/python3/dist-packages/carla_spawn_objects/__init__.py
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_spawn_objects/lib/pkgconfig/carla_spawn_objects.pc /home/zhijun/myProjects/grandprix/bridge/devel/lib/pkgconfig/carla_spawn_objects.pc

@@ -1,0 +1,6 @@
+carla_manual_control
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_manual_control/cmake.lock /home/zhijun/myProjects/grandprix/bridge/devel/./cmake.lock
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_manual_control/share/carla_manual_control/cmake/carla_manual_controlConfig-version.cmake /home/zhijun/myProjects/grandprix/bridge/devel/share/carla_manual_control/cmake/carla_manual_controlConfig-version.cmake
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_manual_control/share/carla_manual_control/cmake/carla_manual_controlConfig.cmake /home/zhijun/myProjects/grandprix/bridge/devel/share/carla_manual_control/cmake/carla_manual_controlConfig.cmake
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_manual_control/lib/python3/dist-packages/carla_manual_control/__init__.py /home/zhijun/myProjects/grandprix/bridge/devel/lib/python3/dist-packages/carla_manual_control/__init__.py
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_manual_control/lib/pkgconfig/carla_manual_control.pc /home/zhijun/myProjects/grandprix/bridge/devel/lib/pkgconfig/carla_manual_control.pc

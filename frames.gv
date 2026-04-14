@@ -1,0 +1,13 @@
+digraph G {
+"ego_vehicle" -> "ego_vehicle/rgb_front"[label="Broadcaster: /carla_ros_bridge\nAverage rate: 6.842 Hz\nMost recent transform: 788.822 ( 1714008550.930 sec old)\nBuffer length: 5.700 sec\n"];
+"map" -> "ego_vehicle"[label="Broadcaster: /carla_ros_bridge\nAverage rate: 6.842 Hz\nMost recent transform: 788.822 ( 1714008550.930 sec old)\nBuffer length: 5.700 sec\n"];
+"ego_vehicle" -> "ego_vehicle/rgb_view"[label="Broadcaster: /carla_ros_bridge\nAverage rate: 6.842 Hz\nMost recent transform: 788.822 ( 1714008550.930 sec old)\nBuffer length: 5.700 sec\n"];
+"ego_vehicle" -> "ego_vehicle/lidar"[label="Broadcaster: /carla_ros_bridge\nAverage rate: 6.842 Hz\nMost recent transform: 788.822 ( 1714008550.930 sec old)\nBuffer length: 5.700 sec\n"];
+"ego_vehicle" -> "ego_vehicle/gnss"[label="Broadcaster: /carla_ros_bridge\nAverage rate: 6.842 Hz\nMost recent transform: 788.822 ( 1714008550.930 sec old)\nBuffer length: 5.700 sec\n"];
+"ego_vehicle" -> "ego_vehicle/imu"[label="Broadcaster: /carla_ros_bridge\nAverage rate: 6.842 Hz\nMost recent transform: 788.822 ( 1714008550.930 sec old)\nBuffer length: 5.700 sec\n"];
+"ego_vehicle" -> "ego_vehicle/collision"[label="Broadcaster: /carla_ros_bridge\nAverage rate: 8.148 Hz\nMost recent transform: 788.672 ( 1714008551.080 sec old)\nBuffer length: 5.400 sec\n"];
+edge [style=invis];
+ subgraph cluster_legend { style=bold; color=black; label ="view_frames Result";
+"Recorded at time: 1714009339.752"[ shape=plaintext ] ;
+ }->"map";
+}

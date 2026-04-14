@@ -1,0 +1,630 @@
+from collections import Counter
+from copy import deepcopy
+import math
+import numpy as np
+import rospy
+from math import atan2, sin, cos
+from visualization_msgs.msg import MarkerArray, Marker
+from carla_msgs.msg import CarlaEgoVehicleControl
+import sys
+from nav_msgs.msg import Odometry, Path
+from derived_object_msgs.msg import ObjectArray
+import imp
+from geometry_msgs.msg import PoseStamped
+from sensor_msgs.msg import PointCloud2
+from sensor_msgs import point_cloud2 
+sys.path.insert(0, '/home/leomark/Project/grandprix/utils/ros_numpy/src')
+import ros_numpy
+import threading
+sys.path.append('/home/leomark/Project/grandprix/utils/ActiveSceneFlow_CARLA/SceneFlowEstmation')
+sys.path.append('/home/leomark/Project/grandprix/utils/OGC')
+import os
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "max_split_size_mb:32"
+from TFlowV3_Occlussion import TFlow
+from models.segnet_carla import MaskFormer3D
+import open3d as o3d
+import torch
+from time import time
+from pyquaternion import Quaternion
+
+from scipy.spatial.transform import Rotation as R
+import cv2
+import tf
+from sklearn.cluster import DBSCAN
+from sklearn.mixture import GaussianMixture
+
+net = TFlow(npoint=8192).cuda()
+model_path = 'utils/ActiveSceneFlow_CARLA/SceneFlowEstmation/model.best.t7'
+if not os.path.exists(model_path):
+    print("can't find pretrained model")
+    exit()
+net_dict = net.state_dict()
+pretrained_dict = torch.load(model_path)
+
+for k, v in pretrained_dict.items():
+    if 'module' in k:
+        name = k[:]  # remove `module.`
+    else:
+        name = 'module.' + k[:]  # add `module.`
+    net_dict[name] = v
+
+# Setup the segnet network
+segnet = MaskFormer3D(n_slot=32,
+                        n_point=4096,
+                        use_xyz=True,
+                        n_transformer_layer=2,
+                        transformer_embed_dim=128,
+                        transformer_input_pos_enc=False).cuda()
+
+segnet.load_state_dict(torch.load('utils/OGC/ckpt/best.pth.tar')['model_state'])
+segnet.cuda().eval()
+
+
+#### Visuliazation
+# Borrowed from PointGroup, with order adjusted
+COLOR20 = np.array(
+    [[245, 130,  48], [  0, 130, 200], [ 60, 180,  75], [255, 225,  25], [145,  30, 180],
+     [250, 190, 190], [230, 190, 255], [210, 245,  60], [240,  50, 230], [ 70, 240, 240],
+     [  0, 128, 128], [230,  25,  75], [170, 110,  40], [255, 250, 200], [128,   0,   0],
+     [170, 255, 195], [128, 128,   0], [255, 215, 180], [  0,   0, 128], [128, 128, 128]])
+
+
+def build_pointcloud(pc, segm, with_background=False):
+    assert pc.shape[1] == 3 and len(pc.shape) == 2, f"Point cloud is of size {pc.shape} and cannot be displayed!"
+    if with_background:
+        colors = np.concatenate((COLOR20[-1:], COLOR20[:-1]), axis=0)
+    else:
+        colors = COLOR20
+
+    point_cloud = o3d.geometry.PointCloud()
+    point_cloud.points = o3d.utility.Vector3dVector(pc)
+    if segm is not None:
+        assert segm.shape[0] == pc.shape[0], f"Point and color id must have same size {segm.shape[0]}, {pc.shape[0]}"
+        assert segm.ndim == 1, f"color id must be of size (N,) currently ndim = {segm.ndim}"
+        point_cloud.colors = o3d.utility.Vector3dVector(colors[segm % colors.shape[0]] / 255.)
+    return point_cloud
+
+
+
+class core:
+
+
+    def __init__(self, planner_file_name='motion_planner.py') -> None:
+        self.pc1 = None
+        self.pc2 = None
+        self.pc1_origin = None
+        self.pc2_origin = None
+        self.pc1_mask = None
+        self.pc2_mask = None
+        self.pc2_time = time()
+        self.pc1_time = self.pc2_time
+        self.visulization = True
+        
+        
+        #####Visulization#########
+        self.pointcloud = o3d.geometry.PointCloud()
+        # 创建一个Visualizer对象
+        if self.visulization:
+            self.vis = o3d.visualization.Visualizer()
+            self.vis.create_window()
+            # 创建一个示例点云
+            # self.pcd = o3d.geometry.PointCloud()
+            # self.pcd.points = o3d.utility.Vector3dVector(np.random.rand(4096, 3))
+            # o3d.visualization.draw_geometries_with_animation_callback([self.pcd], self.update_point_cloud)
+
+            # 将点云添加到Visualizer中
+            # self.vis.add_geometry(self.pcd)
+            # 设置绘制选项
+            opt = self.vis.get_render_option()
+            opt.background_color = np.asarray([255, 255, 255])  # 黑色背景
+
+        rospy.init_node('run', anonymous=True)
+        self.listener = tf.TransformListener()
+
+
+        # information
+        # print(sys.path)
+        txt_path = 'submit/ref_path_Town03.txt'
+        point_array = np.loadtxt(txt_path)
+        self.ref_path_list = [ np.c_[point] for point in point_array] # reference path for vehicle
+
+        self.robot_state = self.ref_path_list[0].copy()  # robot state: x, y, theta (yaw)
+        self.shape = [4.69, 1.85, 2.87, 1.75]  # length, width, wheelbase, width_wheelbase; All the objects are with this shape
+        self.obstacle_list = []  # list of obstacles states, each obstacle is a (3, 1) matrix (x, y, theta); The shape of the obstacle is same with the robot (self.shape)
+        # Plot Message in rviz
+        self.marker_array_car = MarkerArray()  # plot car marker
+        self.marker_array_obs = MarkerArray()  # plot obstacle marker
+        self.marker_array_path = MarkerArray() # plot path marker 
+
+        self.path_line = self.generate_path(self.ref_path_list)
+
+        self.output_control = CarlaEgoVehicleControl()
+
+        abs_path = '/home/leomark/Project/grandprix/submit/answers/' + planner_file_name
+        planner_class = imp.load_source('planner_class', abs_path)
+        self.mp = planner_class.motion_planner(self.shape, self.ref_path_list)
+
+
+        # subscribe
+        rospy.Subscriber("/carla/ego_vehicle/odometry", Odometry, self.odometry_callback)    
+        # rospy.loginfo("Subscribed to /carla/ego_vehicle/odometry")
+        rospy.Subscriber("/carla/ego_vehicle/objects", ObjectArray, self.obstacle_callback) 
+        # rospy.Subscriber("/carla/ego_vehicle/lidar", PointCloud2, self.pc_callback) 
+
+        # publish
+        self.pub_marker_car = rospy.Publisher('/carla/ego_vehicle/car_marker', MarkerArray, queue_size=1)
+        self.pub_vel = rospy.Publisher('/carla/ego_vehicle/vehicle_control_cmd', CarlaEgoVehicleControl, queue_size=1) 
+        # self.pub_current_path = rospy.Publisher('/carla/ego_vehicle/current_path', Path, queue_size=10)
+        self.pub_marker_obs = rospy.Publisher('/carla/ego_vehicle/obs_marker', MarkerArray, queue_size=1)
+        self.pub_path = rospy.Publisher('reference_path', Path, queue_size=1)
+        # self.pub_opt_path = rospy.Publisher('opt_path', Path, queue_size=10)
+
+    def publisher(self):
+        
+        rate = rospy.Rate(50) # 10hz
+
+        while rospy.is_shutdown() is False:
+
+            vel  = self.mp.calculate_velocity(self.robot_state, self.obstacle_list)
+
+            self.output_control.throttle = abs(vel[0, 0])
+            self.output_control.steer = vel[1, 0]
+
+            if  vel[0, 0]  <  0:
+                 self.output_control.reverse = True
+            else :
+                 self.output_control.reverse = False
+
+            if abs(self.output_control.throttle) <= 0.05:
+                self.output_control.brake = 1.0
+            else:
+                self.output_control.brake = 0.0
+
+            # publish topic
+            self.pub_marker_car.publish(self.marker_array_car)
+            # rospy.loginfo(self.obstacle_list)
+            self.pub_marker_obs.publish(self.marker_array_obs)
+            self.pub_path.publish(self.path_line)
+            self.pub_vel.publish(self.output_control)
+            # print(self.output_control)
+            # rospy.loginfo(vel)
+            # self.pub_vel.publish(self.output_control)
+            # temp_opt_path_list = list(opt_path.T)
+            # opt_path_list = [ np.c_[point]  for point in temp_opt_path_list]
+
+            # opt_path_line = self.generate_path(opt_path_list)
+            # self.pub_opt_path.publish(opt_path_line)
+
+            rospy.loginfo_once("Publish car marker sueccessfully")
+            rospy.loginfo_throttle(2, "Publish Velocity {} sueccessfully".format(vel))
+            rate.sleep()
+
+            # 更新Visualizer
+            if self.visulization:
+                    # print(self.pc1_origin)
+                    try:
+                        self.pcd = build_pointcloud(np.array(self.pc1_origin), np.array(self.pc1_mask), with_background=True).translate([200, 0.0, 0.0])
+                        self.vis.clear_geometries()
+                        self.vis.add_geometry(self.pcd)
+                        self.vis.poll_events()
+                        self.vis.update_renderer()
+                    except:
+                        continue
+
+    
+    def odometry_callback(self, data):
+        # rospy.loginfo("Received odometry message")
+        
+        self.marker_array_car = MarkerArray()
+
+        x = data.pose.pose.position.x
+        y = data.pose.pose.position.y
+        z = data.pose.pose.position.z
+
+        quat = data.pose.pose.orientation
+
+        raw = core.quat_to_yaw(quat)
+
+        offset = self.shape[2] / 2
+            
+        self.robot_state[0] = x - offset * cos(raw)
+        self.robot_state[1] = y - offset * sin(raw)
+        self.robot_state[2] = raw
+
+
+        # 12032881
+        # odom_state = np.array([[x], [y], [raw]])
+        # try:
+        #     (trans,rot) = self.listener.lookupTransform('/map', '/ego_vehicle', rospy.Time(0))
+        # except (tf.LookupException, tf.ConnectivityException, tf.ExtrapolationException):
+        #     rospy.loginfo_throttle(1, 'waiting for tf for the tranform from odom to map') 
+        # raw = core.quat_to_yaw_list(rot)
+        # rot_matrix = np.array([[np.cos(raw), -np.sin(raw)], [np.sin(raw), np.cos(raw)]])
+        # trans_matrix = np.array([[trans[0]], [trans[1]]])
+
+        # map_state = np.zeros((3, 1)) 
+        # map_state[0:2] = rot_matrix @ odom_state[0:2] + trans_matrix
+        # map_state[2, 0] = odom_state[2, 0] + raw
+        # self.robot_state = map_state
+
+
+
+
+        marker = Marker()
+
+        marker.header.frame_id = 'map'
+        marker.header.seq = 0
+        marker.header.stamp = rospy.get_rostime()
+
+        marker.id = 100
+        marker.type = 1
+
+        marker.scale.x = 4.7
+        marker.scale.y = 1.9
+        marker.scale.z = 1.6
+        marker.color.a = 1.0
+        marker.color.r = 255/255
+        marker.color.g = 0/255
+        marker.color.b = 255/255
+
+        marker.pose.position.x = x
+        marker.pose.position.y = y
+        marker.pose.position.z = z
+        marker.pose.orientation = quat
+
+        self.marker_array_car.markers.append(marker)
+
+
+    def obstacle_callback(self, data):
+        # rospy.loginfo("Received obstacle message")
+        self.marker_array_obs = MarkerArray()
+
+        self.obstacle_list = []
+
+        for i, object_data in enumerate(data.objects):
+
+            pose_x = object_data.pose.position.x
+            pose_y = object_data.pose.position.y
+            pose_z = object_data.pose.position.z
+
+            quat = object_data.pose.orientation
+            yaw = core.quat_to_yaw(quat) 
+
+            self.obstacle_list.append(np.array([pose_x, pose_y, yaw]).reshape(3, 1))
+
+            marker = Marker()
+            marker.header.frame_id = 'map'
+            marker.header.seq = 0
+            marker.header.stamp = rospy.get_rostime()
+
+            marker.scale.x = 4.7
+            marker.scale.y = 1.8
+            marker.scale.z = 1.4
+            marker.color.a = 1.0
+            marker.color.r = 30/255
+            marker.color.g = 144/255
+            marker.color.b = 255/255
+
+            # marker.id = self.marker_id + 1
+            # self.marker_id = self.marker_id + 1
+            marker.id = i + 1
+            marker.type = 1
+            marker.pose.position.x = pose_x
+            marker.pose.position.y = pose_y
+            marker.pose.position.z = pose_z + marker.scale.z/2
+            marker.pose.orientation = quat
+
+            self.marker_array_obs.markers.append(marker)
+
+    def slove_RT_by_SVD(self, A, B):
+        '''
+        Calculates the least-squares best-fit transform that maps corresponding points A to B in m spatial dimensions
+        Input:
+        A: Nxm numpy array of corresponding points
+        B: Nxm numpy array of corresponding points
+        Returns:
+        T: (m+1)x(m+1) homogeneous transformation matrix that maps A on to B
+        R: mxm rotation matrix
+        t: mx1 translation vector
+        '''
+
+        assert A.shape == B.shape
+
+        # get number of dimensions
+        m = A.shape[1]
+
+        # translate points to their centroids
+        centroid_A = np.mean(A, axis=0)
+        centroid_B = np.mean(B, axis=0)
+        AA = A - centroid_A
+        BB = B - centroid_B
+
+        # rotation matrix
+        H = np.dot(AA.T, BB)
+        U, S, Vt = np.linalg.svd(H)
+        R = np.dot(Vt.T, U.T)
+
+        # special reflection case
+        if np.linalg.det(R) < 0:
+            Vt[m-1,:] *= -1
+            R = np.dot(Vt.T, U.T)
+
+        # translation
+        t = centroid_B.T - np.dot(R,centroid_A.T)
+        return R,t
+    # 更新点云的回调函数
+    def update_point_cloud(self, vis):
+        self.pcd.points = o3d.utility.Vector3dVector(np.random.rand(1000, 3))
+        vis.update_geometry(self.pcd)
+        return True
+    def pc_callback(self, data): 
+        self.obstacle_list = []
+        self.marker_array_obs = MarkerArray()
+        self.pc1_time = self.pc2_time
+        self.pc2_time = time()
+        t = self.pc2_time - self.pc1_time
+        pc = ros_numpy.numpify(data)
+        
+        pc = ros_numpy.point_cloud2.get_xyz_seg_points(pc, remove_nans=False, dtype=float, nb_points=4096)
+    
+        if pc is not None:
+            mask = pc[:,3]
+            pc = pc[:,:3]
+            self.pc1_origin = self.pc2_origin
+            self.pc2_origin = pc
+            pc = torch.tensor(pc).unsqueeze(0).contiguous().cuda().float().transpose(2, 1).contiguous()
+
+            self.pc1 = self.pc2
+            self.pc1_mask = self.pc2_mask
+            self.pc2 = pc
+            self.pc2_mask = mask
+
+
+            # 12032881
+            try:
+                (trans,rot) = self.listener.lookupTransform('/map','/ego_vehicle',   rospy.Time(0))
+            except (tf.LookupException, tf.ConnectivityException, tf.ExtrapolationException):
+                rospy.loginfo_throttle(1, 'waiting for tf for the tranform from lidar to map') 
+            raw = core.quat_to_yaw_list(rot)
+            rot_matrix = np.array([[np.cos(raw), -np.sin(raw)], [np.sin(raw), np.cos(raw)]])
+            trans_matrix = np.array([[trans[0]], [trans[1]]])
+            # trans_matrix = np.reshape(trans_matrix, (2, 1))
+#################################################################################
+            if self.pc1 is not None:
+                with torch.no_grad():
+
+
+                    # flow_pred, fps_pc1_idxs = net(self.pc1, self.pc2)
+                    # pred_flow_sum = flow_pred[0]
+                    # np_flow = pred_flow_sum.permute(0, 2, 1).contiguous().cpu().detach().squeeze(0).numpy()
+
+
+                    # move_gt_addPC = np.concatenate((self.pc1_origin,np_flow), axis=1)
+                    # modelG = GaussianMixture(n_components=2)
+                    # # model = KMeans(n_clusters=2)
+                    # # 调用 fit 方法对数据进行聚类，先用高斯模糊算法，感觉效果比较好
+                    # self.pc1_mask = modelG.fit_predict(move_gt_addPC)  # 这个是所有分类
+                    # fg_label = Counter(self.pc1_mask).most_common(1)[0][0]  # 调用Counter函数找出出现最多的label作为背景label
+                    # fg_label_index = np.argwhere(self.pc1_mask == fg_label).flatten()  # 找出背景label所在的索引
+                    # self.pc1_origin = self.pc1_origin[fg_label_index]
+                    # # self.pc1_mask = self.pc1_mask[fg_label_index]
+
+                    # self.pointcloud.points = o3d.utility.Vector3dVector(self.pc1_origin)
+                    # self.pc1_mask = self.pointcloud.cluster_dbscan(eps=2.0, min_points=10)
+
+
+
+                    pcs = self.pc1.permute(0, 2, 1).contiguous().cuda()
+                    self.pc1_mask = segnet(pcs, pcs).squeeze(0).cpu().numpy().argmax(1)
+                    fg_label_index = np.argwhere(self.pc1_mask != 21).flatten()      
+                    pc1_origin = self.pc1_origin[fg_label_index]
+                    pc1_mask = self.pc1_mask[fg_label_index]
+
+                    
+
+                    # bg_label = Counter(self.pc1_mask).most_common(1)[0][0]  # 调用Counter函数找出出现最多的label作为背景label
+                    # fg_label_index = np.argwhere(self.pc1_mask != bg_label).flatten()
+                    # self.pc1_origin = self.pc1_origin[fg_label_index]
+                    # # self.pc1_mask = self.pc1_mask[fg_label_index]
+                    # self.pointcloud.points = o3d.utility.Vector3dVector(move_gt_addPC)
+                    # self.pc1_mask = self.pointcloud.cluster_dbscan(eps=0.003, min_points=20)
+                    
+                    
+                # Visualize
+                # 显示点云并使用回调函数更新
+                # pcds = []
+                # pcds.append(build_pointcloud(np.array(self.pc1_origin), np.array(self.pc1_mask), with_background=True).translate([200, 0.0, 0.0]))
+                # self.pcd.points = o3d.utility.Vector3dVector(np.random.rand(1000, 3))
+            
+
+
+                # pcds = []
+                # pcds.append(build_pointcloud(np.array(self.pc1_origin), np.array(self.pc1_mask), with_background=True).translate([200, 0.0, 0.0]))
+                # o3d.visualization.draw_geometries(pcds)
+#########################################################################################
+                # pc1 = self.pc1.permute(0, 2, 1).cpu().detach().squeeze(0).numpy()
+                # pc2 = self.pc2.permute(0, 2, 1).cpu().detach().squeeze(0).numpy()
+                pc1 = pc1_origin
+                for i, m in enumerate(np.unique(pc1_mask)):
+                    if m != -1:
+                        m_idx = np.where(pc1_mask == m)
+                        
+                        m_xyz = pc1[m_idx]
+                        m_xy = m_xyz[:,:2]
+                        
+                        global_m_xy = trans_matrix + rot_matrix @ (m_xy.T)
+                        # print(global_m_xy.shape)
+                        global_rect = cv2.minAreaRect((global_m_xy.T).astype(np.float32))
+                        global_box = cv2.boxPoints(global_rect)
+                        area = cv2.contourArea(global_box)
+                        x, y, w, h, theta = global_rect[0][0], global_rect[0][1], global_rect[1][0], global_rect[1][1], global_rect[2]
+                        if area < 10:
+                            global_vertices = global_box.T
+                            
+                            # np_flow = (trans_matrix + rot_matrix @ (np_flow[:,:2].T)).T
+                            # m_xy_vel = (np_flow[m_idx].mean(axis = 0) / 0.02)                
+                                        
+                            m_xy_vel  = [0, 0]
+                            # self.obstacle_list.append(np.array([x, y, theta, m_xy_vel[0], m_xy_vel[1], w, h]).reshape(7, 1))
+                            self.obstacle_list.append(self.mp.get_obs_tuple(x, y, theta, w+0.5, h+0.5, m_xy_vel))
+                            # self.obstacle_list.append(self.mp.get_obs_tuple_from_vertex(global_vertices, m_xy_vel))
+                            
+        
+                            #####Visulization#########
+                            z = m_xyz [:,2].mean()
+                            marker = Marker()
+                            marker.header.frame_id = 'map'
+                            marker.header.seq = 0
+                            marker.header.stamp = rospy.get_rostime()
+
+                            marker.scale.x = w
+                            marker.scale.y = h
+                            marker.scale.z = 1.4
+                            marker.color.a = 1.0
+                            marker.color.r = 30/255
+                            marker.color.g = 144/255
+                            marker.color.b = 255/255
+
+                            # marker.id = self.marker_id + 1
+                            # self.marker_id = self.marker_id + 1
+                            marker.id = i + 1
+                            marker.type = 1
+                            marker.pose.position.x = x
+                            marker.pose.position.y = y
+                            marker.pose.position.z = z + marker.scale.z/2
+                            marker.pose.orientation = self.mp.yaw_to_quat(theta/180)
+
+                            self.marker_array_obs.markers.append(marker)
+                            # self.obstacle_list = []
+# #################################################################################
+
+
+
+            # if self.pc1 is not None:
+            #     with torch.no_grad():
+            #         flow_pred, fps_pc1_idxs = net(self.pc1, self.pc2)
+            #     pred_flow_sum = flow_pred[0]
+            #     np_flow = pred_flow_sum.permute(0, 2, 1).cpu().detach().squeeze(0).numpy()
+            #     pc1 = self.pc1.permute(0, 2, 1).cpu().detach().squeeze(0).numpy()
+            #     pc2 = self.pc2.permute(0, 2, 1).cpu().detach().squeeze(0).numpy()
+            #     self.marker_array_obs = MarkerArray()
+            #     self.obstacle_list = []
+            #     for i, m in enumerate(np.unique(self.pc1_mask)):
+            #         if m != -1:
+            #             m_idx = np.where(self.pc1_mask == m)
+                        
+            #             m_xyz = pc1[m_idx]
+            #             m_xy = m_xyz[:,:2]
+
+            #             global_m_xy = trans_matrix + rot_matrix @ (m_xy.T)
+            #             # print(global_m_xy.shape)
+            #             global_rect = cv2.minAreaRect((global_m_xy.T).astype(np.float32))
+            #             global_box = cv2.boxPoints(global_rect)
+            #             global_vertices = global_box.T
+            #             x, y, w, h, theta = global_rect[0][0], global_rect[0][1], global_rect[1][0], global_rect[1][1], global_rect[2]
+
+                        
+            #             # print(m_xy.shape)
+            #             # rect = cv2.minAreaRect(m_xy.astype(np.float32))
+            #             # box = cv2.boxPoints(rect)
+            #             # vertices = box.T
+            #             # global_vertices =  trans_matrix + rot_matrix @ vertices
+
+
+            #             np_flow = (trans_matrix + rot_matrix @ (np_flow[:,:2].T)).T
+            #             m_xy_vel = (np_flow[m_idx].mean(axis = 0) / t)
+            #             self.obstacle_list.append(self.mp.get_obs_tuple(x, y, global_vertices, m_xy_vel))
+            #             # obstacle(center=array([[  86.09566498],[-236.80764771]]), radius=None, vertex=array([[  86.54040468,   87.41918206,   85.65092528,   84.7721479 ],[-239.28448169, -234.66736676, -234.33081372, -238.94792865]]), cone_type='Rpositive', velocity=array([[0],[0]]))
+            #             # rda_obs_tuple(center=None, radius=None, vertex=array([[  39.66246422,   39.66246422,   39.66244911,   39.66244911],[-288.27770774, -288.27770774, -288.27770983, -288.27770983]]), cone_type='Rpositive', velocity=array([[  -59.92468332],[-2242.32992252]]))
+            #              #####Visulization#########
+            #             # x, y, w, h, theta = rect[0][0], rect[0][1], rect[1][0], rect[1][1], rect[2]
+            #             z = m_xyz [:,2].mean()
+            #             marker = Marker()
+            #             marker.header.frame_id = 'map'
+            #             marker.ns = "arrow"
+            #             marker.type = Marker.ARROW
+            #             marker.header.seq = 0
+            #             marker.header.stamp = rospy.get_rostime()
+
+            #             marker.scale.x = w
+            #             marker.scale.y = h
+            #             marker.scale.z = 1.4
+            #             marker.color.a = 1.0
+            #             marker.color.r = 30/255
+            #             marker.color.g = 144/255
+            #             marker.color.b = 255/255
+
+            #             # marker.id = self.marker_id + 1
+            #             # self.marker_id = self.marker_id + 1
+            #             marker.id = i + 1
+            #             marker.type = 1
+            #             marker.pose.position.x = global_vertices[0].mean()
+            #             marker.pose.position.y = global_vertices[1].mean()
+            #             marker.pose.position.z = z + marker.scale.z
+            #             # marker.pose.orientation = self.mp.yaw_to_quat(theta+raw)
+            #             marker.pose.orientation = self.mp.yaw_to_quat(math.atan2(m_xy_vel[1],m_xy_vel[0])+raw)
+            #             # print(raw)
+            #             # print(00000)
+            #             # print(math.atan2(m_xy_vel[1],m_xy_vel[0]))
+            #             # print(1111111111)
+
+            #             self.marker_array_obs.markers.append(marker)
+        
+        # if len(self.obstacle_list) > 0:
+        #     rospy.loginfo(np.unique(mask))
+        
+                
+                    
+
+
+    @staticmethod
+    def generate_path(ref_path_list):
+        path = Path()
+
+        path.header.seq = 0
+        path.header.stamp = rospy.get_rostime()
+        path.header.frame_id = 'map'
+
+        for i in range(len(ref_path_list)):
+            ps = PoseStamped()
+            ps.pose.position.x = ref_path_list[i][0, 0]
+            ps.pose.position.y = ref_path_list[i][1, 0]
+            ps.pose.position.z = 0
+
+            path.poses.append(ps)
+
+        return path
+
+
+    @staticmethod
+    def quat_to_yaw(quater):
+        
+        w = quater.w
+        x = quater.x
+        y = quater.y
+        z = quater.z
+
+        raw = atan2(2* ( w*z + x *y), 1 - 2 * (pow(z, 2) + pow(y, 2)))
+
+        return raw
+    
+    @staticmethod
+    def quat_to_yaw_list(quater):
+         
+        x = quater[0]
+        y = quater[1]
+        z = quater[2]
+        w = quater[3]
+
+        raw = atan2(2* ( w*z + x *y), 1 - 2 * (pow(z, 2) + pow(y, 2)))
+
+        return raw
+    
+
+
+
+    
+
+
+   
+  

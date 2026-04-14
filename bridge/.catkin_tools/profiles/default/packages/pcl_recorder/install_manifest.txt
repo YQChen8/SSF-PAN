@@ -1,0 +1,16 @@
+/home/zhijun/myProjects/grandprix/bridge/install/_setup_util.py
+/home/zhijun/myProjects/grandprix/bridge/install/env.sh
+/home/zhijun/myProjects/grandprix/bridge/install/setup.bash
+/home/zhijun/myProjects/grandprix/bridge/install/local_setup.bash
+/home/zhijun/myProjects/grandprix/bridge/install/setup.sh
+/home/zhijun/myProjects/grandprix/bridge/install/local_setup.sh
+/home/zhijun/myProjects/grandprix/bridge/install/setup.zsh
+/home/zhijun/myProjects/grandprix/bridge/install/local_setup.zsh
+/home/zhijun/myProjects/grandprix/bridge/install/.rosinstall
+/home/zhijun/myProjects/grandprix/bridge/install/lib/pkgconfig/pcl_recorder.pc
+/home/zhijun/myProjects/grandprix/bridge/install/share/pcl_recorder/cmake/pcl_recorderConfig.cmake
+/home/zhijun/myProjects/grandprix/bridge/install/share/pcl_recorder/cmake/pcl_recorderConfig-version.cmake
+/home/zhijun/myProjects/grandprix/bridge/install/share/pcl_recorder/package.xml
+/home/zhijun/myProjects/grandprix/bridge/install/lib/pcl_recorder/pcl_recorder_node
+/home/zhijun/myProjects/grandprix/bridge/install/share/pcl_recorder/launch/pcl_recorder.launch
+/home/zhijun/myProjects/grandprix/bridge/install/share/pcl_recorder/launch/pcl_recorder.launch.py

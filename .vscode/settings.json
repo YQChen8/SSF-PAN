@@ -1,0 +1,7 @@
+{
+    "python.pythonPath": "/home/zhijun/anaconda3/envs/carla/bin/python",
+    "python.analysis.extraPaths": [
+        "./utils/ActiveSceneFlow_CARLA/SceneFlowEstmation",
+        "./utils/OGC"
+    ]
+}

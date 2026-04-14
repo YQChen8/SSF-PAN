@@ -1,0 +1,6 @@
+scipy
+tqdm
+pyyaml
+pyquaternion
+tensorboardX
+scikit-learn

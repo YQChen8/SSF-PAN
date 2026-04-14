@@ -1,0 +1,39 @@
+# Local builds and venv
+__pycache__/
+*.pyc
+.venv/
+venv/
+build/
+bin/
+lib/
+
+# CARLA map and large data
+map/
+map/**
+
+# HD maps and point clouds
+map/HDMaps/
+map/HDMaps/**
+
+# Unreal Engine binaries / content
+map/CarlaUE4/Binaries/
+map/CarlaUE4/Content/
+map/CarlaUE4/**
+
+# Nested git repositories (accidental)
+utils/*/.git/
+utils/*/.git/**
+
+# Pack files and generated assets
+*.pack
+*.uexp
+*.pcd
+
+# pointnet2 build
+utils/OGC/pointnet2/build/
+
+# redundant copies
+*copy*
+
+# logs
+*.log

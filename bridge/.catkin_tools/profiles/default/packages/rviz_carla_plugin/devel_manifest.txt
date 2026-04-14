@@ -1,0 +1,6 @@
+rviz_carla_plugin
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/rviz_carla_plugin/cmake.lock /home/zhijun/myProjects/grandprix/bridge/devel/./cmake.lock
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/rviz_carla_plugin/share/rviz_carla_plugin/cmake/rviz_carla_pluginConfig-version.cmake /home/zhijun/myProjects/grandprix/bridge/devel/share/rviz_carla_plugin/cmake/rviz_carla_pluginConfig-version.cmake
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/rviz_carla_plugin/share/rviz_carla_plugin/cmake/rviz_carla_pluginConfig.cmake /home/zhijun/myProjects/grandprix/bridge/devel/share/rviz_carla_plugin/cmake/rviz_carla_pluginConfig.cmake
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/rviz_carla_plugin/lib/librviz_carla_plugin.so /home/zhijun/myProjects/grandprix/bridge/devel/lib/librviz_carla_plugin.so
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/rviz_carla_plugin/lib/pkgconfig/rviz_carla_plugin.pc /home/zhijun/myProjects/grandprix/bridge/devel/lib/pkgconfig/rviz_carla_plugin.pc

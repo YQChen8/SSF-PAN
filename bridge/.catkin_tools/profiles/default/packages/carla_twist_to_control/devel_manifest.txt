@@ -1,0 +1,6 @@
+carla_twist_to_control
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_twist_to_control/cmake.lock /home/zhijun/myProjects/grandprix/bridge/devel/./cmake.lock
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_twist_to_control/share/carla_twist_to_control/cmake/carla_twist_to_controlConfig.cmake /home/zhijun/myProjects/grandprix/bridge/devel/share/carla_twist_to_control/cmake/carla_twist_to_controlConfig.cmake
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_twist_to_control/share/carla_twist_to_control/cmake/carla_twist_to_controlConfig-version.cmake /home/zhijun/myProjects/grandprix/bridge/devel/share/carla_twist_to_control/cmake/carla_twist_to_controlConfig-version.cmake
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_twist_to_control/lib/python3/dist-packages/carla_twist_to_control/__init__.py /home/zhijun/myProjects/grandprix/bridge/devel/lib/python3/dist-packages/carla_twist_to_control/__init__.py
+/home/zhijun/myProjects/grandprix/bridge/devel/.private/carla_twist_to_control/lib/pkgconfig/carla_twist_to_control.pc /home/zhijun/myProjects/grandprix/bridge/devel/lib/pkgconfig/carla_twist_to_control.pc

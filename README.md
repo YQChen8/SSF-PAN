@@ -1,114 +1,106 @@
-# Grand Prix Metaverse Autonomous Driving Challenge
+# SSF-PAN
 
-<img src="./assets/banner.png" width=700px>
+**IEEE Robotics and Automation Letters · 2025** &nbsp; · &nbsp; [Paper](https://arxiv.org/abs/2501.16754) &nbsp; · &nbsp; [Perception and planning](submit/core.py) &nbsp; · &nbsp; [CARLA bridge](bridge/src/carla_ros_bridge/launch/test.launch)
 
-<a href="https://youtu.be/48-6jFwECa4"><img src="https://i.ytimg.com/vi/48-6jFwECa4/maxresdefault.jpg" alt="" width="700px"></a>
+SSF-PAN uses semantic scene flow to detect moving vehicles and plan a path through traffic without a prior map. This repository contains the CARLA and ROS simulation setup for studying how perception affects navigation.
 
-Contest website: https://contests.cis.um.edu.mo/meta_racing_2023
+## Explore the implementation
 
-# Prerequisite
+| Component | Where to start |
+| --- | --- |
+| ROS controller | [run.py](submit/run.py) loads a planner from [answers](submit/answers). [core.py](submit/core.py) processes sensor data and publishes vehicle commands. |
+| 3D perception | [Segmentation model](utils/OGC/models/segnet_carla.py) and [TFlow](utils/ActiveSceneFlow_CARLA/SceneFlowEstmation/TFlowV3_Occlussion.py) |
+| Navigation | [NeuPAN](utils/NeuPAN) and its [CARLA configuration](utils/NeuPAN/example/dyna_obs/acker/planner_carla.yaml) |
+| Simulation | [ROS bridge](bridge) and [traffic generator](testing/vehicle_random_generate.py) |
 
-- Platform:
-  - Python >= 3.8
-  - Ubnutu 20.04
-  - ROS Noetic: http://wiki.ros.org/noetic/Installation/Ubuntu
-  - Download the CARLA-MAP: 
-[Google Drive  ](https://drive.google.com/file/d/1mrN5Huq_dLB-yfFZw-MomFVwu-8GEwfn/view?usp=sharing) 
-/
-[  Baidu Pan](https://pan.baidu.com/s/1Jd10r2cOC9FVueip3ZMT_Q) (提取码: absd)
+> [!NOTE]
+> The checked-in controller loads the segmentation checkpoint and enables NeuPAN. The TFlow model initialization is commented out. The default run therefore exercises a specific controller configuration. See the paper for the full scene-flow experiments.
 
+## Prepare the simulation
 
-```
+The original challenge environment uses Ubuntu 20.04, [ROS Noetic](https://wiki.ros.org/noetic/Installation/Ubuntu) and Python 3.8. The example below uses the CARLA 0.9.13 Python egg for Linux x86-64. Match it to your simulator and Python version.
+
+```bash
+git clone https://github.com/YQChen8/SSF-PAN.git
+cd SSF-PAN
+source /opt/ros/noetic/setup.bash
 sudo apt-get install ros-noetic-carla-msgs ros-noetic-ackermann-msgs ros-noetic-derived-object-msgs
-```
-```
-pip install numpy cvxpy transforms3d pygame empy catkin-pkg rospkg
+python -m pip install numpy cvxpy transforms3d pygame empy catkin-pkg rospkg
 ```
 
-# Environment Variables
+For the perception and planning modules, use a CUDA-enabled PyTorch build compatible with [NeuPAN's dependencies](utils/NeuPAN/pyproject.toml). Install Open3D, OpenCV and the [OGC requirements](utils/OGC/requirements.txt). Build the [OGC PointNet++ extension](utils/OGC/pointnet2/setup.py) with a matching CUDA toolkit. The TFlow import also expects `lib.pointnet2_utils` from the [ActiveSceneFlow environment](utils/ActiveSceneFlow_CARLA).
 
-```
-export CARLA_ROOT=<path-to-carla>
-export PYTHONPATH=$PYTHONPATH:$CARLA_ROOT/PythonAPI/carla/dist/carla-<carla_version_and_arch>.egg:$CARLA_ROOT/PythonAPI/carla
-```
-For example:
-
-```
-export CARLA_ROOT=~/grandprix/map
-export PYTHONPATH=$PYTHONPATH:$CARLA_ROOT/PythonAPI/carla/dist/carla-0.9.13-py3.8-linux-x86_64.egg:$CARLA_ROOT/PythonAPI/carla
+```bash
+python -m pip install open3d opencv-python matplotlib -r utils/OGC/requirements.txt
+(cd utils/OGC/pointnet2 && python setup.py install)
 ```
 
-# Start CARLA server
+### Match the paths and map to your machine
 
+Set the following environment variables in each terminal that uses the simulator or controller. Run the block from the SSF-PAN repository root.
+
+```bash
+source /opt/ros/noetic/setup.bash
+export CARLA_ROOT=/absolute/path/to/carla
+export PROJECT="$PWD"
+export CARLA_EGG="$CARLA_ROOT/PythonAPI/carla/dist/carla-0.9.13-py3.8-linux-x86_64.egg"
+export PYTHONPATH="$CARLA_EGG:$CARLA_ROOT/PythonAPI/carla:$PROJECT/utils/NeuPAN:$PROJECT/utils/OGC/utils:$PROJECT/utils/OGC:$PYTHONPATH"
 ```
-cd $CARLA_ROOT
+
+Before launching, adjust these settings in your local checkout.
+
+1. In [core.py](submit/core.py), point the absolute import paths at `utils/ros_numpy/src`, `utils/ActiveSceneFlow_CARLA/SceneFlowEstmation` and `utils/OGC` under your checkout. Update the paths to the planner YAML and `submit/answers/` as well.
+2. In [planner_carla.yaml](utils/NeuPAN/example/dyna_obs/acker/planner_carla.yaml), set `dune_checkpoint` to the absolute path of `utils/NeuPAN/example/model/carla_default/model_10000.pth`. The segmentation model loads `utils/OGC/ckpt/best.pth.tar` relative to the repository root.
+3. The [launch file](bridge/src/carla_ros_bridge/launch/test.launch) defaults to `grandprix`. The controller reads [Town03 waypoints](submit/ref_path_Town03.txt) and a [Town03 NeuPAN route](submit/ref_path_Town03_NeuPAN.txt). Use a town, spawn point and route files that describe the same course.
+
+## Run CARLA and ROS
+
+**Terminal 1 · Simulator**
+
+```bash
+cd "$CARLA_ROOT"
 ./CarlaUE4.sh
 ```
 
-# Build the ros-bridge
+**Terminal 2 · ROS bridge**
 
-```
-cd bridge
+Build the bridge once. Source its workspace in each new ROS terminal. Set `town` to match the route you selected.
+
+```bash
+cd "$PROJECT/bridge"
 catkin_make
 source devel/setup.bash
+roslaunch carla_ros_bridge test.launch town:=Town03
 ```
 
-Note: you may need to run 
-```
-cd src/carla_ros_bridge/src/carla_ros_bridge
-chmod +x bridge.py 
-```
+If ROS cannot execute the [bridge node](bridge/src/carla_ros_bridge/src/carla_ros_bridge/bridge.py), check its executable bit with `ls -l` and set it with `chmod +x` if needed.
 
-# Spawn agents and Start CARLA-ROS-Bridge
+**Terminal 3 · Controller**
 
-```
-roslaunch carla_ros_bridge test.launch
-``` 
+Pass the filename explicitly. The default filename in `run.py` differs from the examples in `submit/answers/`.
 
-
-# Complete the file motion_planner.py in submit
-
-- core.py: The core file to implement the MPC controller
-- ref_path.txt: The reference path file
-- run.py: The file to run the ROS node
-- answers/example_motion_planner.py: The example answer file that you can refer to 
-- **answers/motion_planner.py**: The file should to be completed
-
-# Run example answers
-
-First, put the python file in the folder submit/answers. Then, run the following command:
-
-```
-python submit/run.py -f YOUR_FILE_NAME
+```bash
+cd "$PROJECT"
+source bridge/devel/setup.bash
+python submit/run.py -f example_motion_planner_mpc.py
 ```
 
-For example, to run the MPC path tracking, the command should be:
+The `-f` option selects the module to load. To use that module for control, set `self.use_NeuPAN = False` in your local `core.py`. The constructor still initializes NeuPAN. Choose the [MPC example](submit/answers/example_motion_planner_mpc.py), [pure pursuit example](submit/answers/example_motion_planner_purepursuit.py) or your [custom planner](submit/answers/motion_planner.py).
 
-```
-python submit/run.py -f 'example_motion_planner_mpc.py'
-```
-
-
-For example, to run the pure pursuit path tracking, the command should be:
-
-```
-python submit/run.py -f 'example_motion_planner_purepursuit.py'
+```bash
+python submit/run.py -f example_motion_planner_purepursuit.py
 ```
 
-# Testing with NPC agent
+**Optional · Add traffic**
 
+Run the following from the project root in another configured terminal. [CONTROL_MODE](testing/vehicle_random_generate.py) selects how the additional vehicle moves.
 
-In this challenge, you have to deal with situations where other vehicles appear on the track at the same time. The ego-vehicle should avoid or change lanes independently to complete the race. Therefore, we have a script to generate a NPC vehicle in a random spawn point.
-
-```
+```bash
 python testing/vehicle_random_generate.py
 ```
 
-   change the control mode of the NPC vehicle
+## Grand Prix Metaverse Autonomous Driving Challenge
 
-```
-# ego control mode, "set_transform" OR "ackermann_control" OR "control" OR "autopilot" "stop"
+The simulator setup and controller examples build on the [original challenge](https://contests.cis.um.edu.mo/meta_racing_2023). The challenge map is available via [Google Drive](https://drive.google.com/file/d/1mrN5Huq_dLB-yfFZw-MomFVwu-8GEwfn/view?usp=sharing) and [Baidu Pan](https://pan.baidu.com/s/1Jd10r2cOC9FVueip3ZMT_Q) (access code `absd`).
 
-CONTROL_MODE = "autopilot"
-```
-
+[![Grand Prix Metaverse Autonomous Driving Challenge video](assets/banner.png)](https://youtu.be/48-6jFwECa4)

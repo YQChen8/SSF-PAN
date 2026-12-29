@@ -1,51 +1,76 @@
-from collections import Counter
-from copy import deepcopy
-import glob
+"""CARLA controller for the SSF-PAN simulation."""
+
+import importlib.util
 import math
-from matplotlib import pyplot as plt
-import matplotlib as mpl
-mpl.use('Agg')
-import numpy as np
-import rospy
-from math import atan2, sin, cos
-from visualization_msgs.msg import MarkerArray, Marker
-from carla_msgs.msg import CarlaEgoVehicleControl
-import sys
-from nav_msgs.msg import Odometry, Path
-from derived_object_msgs.msg import ObjectArray
-import imp
-from geometry_msgs.msg import PoseStamped
-from sensor_msgs.msg import PointCloud2, Image
-import sensor_msgs.point_cloud2 as pc2
-from sensor_msgs.msg import PointField
-from sensor_msgs import point_cloud2 
-sys.path.insert(0, '/home/leomark/Project/grandprix/utils/ros_numpy/src')
-import ros_numpy
-import threading
-sys.path.append('/home/leomark/Project/grandprix/utils/ActiveSceneFlow_CARLA/SceneFlowEstmation')
-sys.path.append('/home/leomark/Project/grandprix/utils/OGC')
+from math import atan2, cos, sin
 import os
-os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "max_split_size_mb:32"
-from TFlowV3_Occlussion import TFlow
-from models.segnet_carla import MaskFormer3D
-import open3d as o3d
-import torch
+import sys
 from time import time
-from pyquaternion import Quaternion
 
-from scipy.spatial.transform import Rotation as R
+if __package__:
+    from .ssfpan_config import ControllerConfig, DEFAULT_PLANNER, NEUPAN, OGC, RDA, ROS_NUMPY
+else:
+    from ssfpan_config import ControllerConfig, DEFAULT_PLANNER, NEUPAN, OGC, RDA, ROS_NUMPY
+
+# This checkout includes a ros_numpy extension for CARLA semantic lidar.
+sys.path[:0] = [str(ROS_NUMPY), str(OGC), str(OGC / "models")]
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:32")
+
 import cv2
+import matplotlib as mpl
+mpl.use("Agg")
+from matplotlib import pyplot as plt
+import numpy as np
+import open3d as o3d
+import ros_numpy
+import rospy
+import sensor_msgs.point_cloud2 as pc2
 import tf
-from sklearn.cluster import DBSCAN
-from sklearn.mixture import GaussianMixture
+import torch
+from carla_msgs.msg import CarlaEgoVehicleControl
 from cv_bridge import CvBridge
-from time import time
-from neupan import neupan
+from derived_object_msgs.msg import ObjectArray
+from geometry_msgs.msg import PoseStamped
+from nav_msgs.msg import Odometry, Path
+from sensor_msgs.msg import Image, PointCloud2, PointField
+from visualization_msgs.msg import MarkerArray, Marker
 
 
-# Setup the  network
+def load_segmentation(checkpoint):
+    from segnet_carla import MaskFormer3D
+
+    model = MaskFormer3D(
+        n_slot=32,
+        n_point=4096,
+        use_xyz=True,
+        n_transformer_layer=2,
+        transformer_embed_dim=128,
+        transformer_input_pos_enc=False,
+    ).cuda()
+    model.load_state_dict(torch.load(str(checkpoint))["model_state"])
+    return model.cuda().eval()
+
+
+def load_planner(path):
+    """Load a trusted challenge planner, as in the original submission."""
+    spec = importlib.util.spec_from_file_location("planner_class", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        del sys.modules[spec.name]
+        raise
+    return module.motion_planner
+
+# Optional TFlow experiment (inactive in the default controller).
+# from ssfpan_config import UTILS
+# sys.path.append(str(UTILS / "ActiveSceneFlow_CARLA/SceneFlowEstmation"))
+# from TFlowV3_Occlussion import TFlow
+# from collections import Counter
+# from sklearn.mixture import GaussianMixture
 # net = TFlow(npoint=8192).cuda().eval()
-# model_path = 'utils/ActiveSceneFlow_CARLA/SceneFlowEstmation/model.best.t7'
+# model_path = UTILS / "ActiveSceneFlow_CARLA/SceneFlowEstmation/model.best.t7"
 # if not os.path.exists(model_path):
 #     print("can't find pretrained model")
 #     exit()
@@ -59,22 +84,9 @@ from neupan import neupan
 #         name = 'module.' + k[:]  # add `module.`
 #     net_dict[name] = v
 
-# Setup the segnet network
-segnet = MaskFormer3D(n_slot=32,
-                        n_point=4096,
-                        use_xyz=True,
-                        n_transformer_layer=2,
-                        transformer_embed_dim=128,
-                        transformer_input_pos_enc=False).cuda()
-
-segnet.load_state_dict(torch.load('utils/OGC/ckpt/best.pth.tar')['model_state'])
-segnet.cuda().eval()
-
-
-
-# Setup the tracknet network
-
-# sys.path.append('/home/leomark/Project/grandprix/utils/OpenPCDDet')
+# Optional tracking experiment (inactive in the default controller).
+# from ssfpan_config import UTILS
+# sys.path.append(str(UTILS / "OpenPCDet"))
 # from pcdet.models import build_network, load_data_to_gpu
 # from pcdet.config import cfg, cfg_from_yaml_file
 # from pcdet.datasets import DatasetTemplate
@@ -117,20 +129,18 @@ segnet.cuda().eval()
 
 #         data_dict = self.prepare_data(data_dict=input_dict)
 #         return data_dict
-# cfg_from_yaml_file('/home/leomark/Project/grandprix/utils/3DTrans/pth/pointrcnn_ros.yaml', cfg)
+# cfg_from_yaml_file(str(UTILS / "3DTrans/pth/pointrcnn_ros.yaml"), cfg)
 # logger = common_utils.create_logger()
 # logger.info('-----------------Quick Demo of 3DTrans-------------------------')
 # demo_dataset = DemoDataset(
 #         dataset_cfg=cfg.DATA_CONFIG, class_names=cfg.CLASS_NAMES, training=False, logger=logger
 #     )
 # tracknet = build_network(model_cfg=cfg.MODEL, num_class=len(cfg.CLASS_NAMES), dataset=demo_dataset)
-# tracknet.load_params_from_file(filename='/home/leomark/Project/grandprix/utils/3DTrans/pth/pointrcnn_ros_ckpt.pth', logger=logger, to_cpu=True)
+# tracknet.load_params_from_file(filename=str(UTILS / "3DTrans/pth/pointrcnn_ros_ckpt.pth"), logger=logger, to_cpu=True)
 # tracknet.cuda()
 # tracknet.eval()
 
-
-
-#### Visuliazation
+# Visualization
 # Borrowed from PointGroup, with order adjusted
 COLOR20 = np.array(
     [[245, 130,  48], [  0, 130, 200], [ 60, 180,  75], [255, 225,  25], [145,  30, 180],
@@ -153,28 +163,19 @@ def build_pointcloud(pc, segm, with_background=False):
         assert segm.ndim == 1, f"color id must be of size (N,) currently ndim = {segm.ndim}"
         point_cloud.colors = o3d.utility.Vector3dVector(colors[segm % colors.shape[0]] / 255.)
     return point_cloud
+
+
 def load_waypoints(txt_path):
-        points = np.loadtxt(txt_path)  # shape (n,3)
-        n = points.shape[0]
-
-        # 保证至少 4 个点
-        while n < 4:
-            points = np.vstack([points, points[-1]])
-            n += 1
-
-        # # 转换成 list of (3,1) 列向量
-        waypoints = [points[i].reshape(3,1) for i in range(n)]
-        # 转换成 Python 列表
-        # waypoints_list = points.tolist()
-
-        return waypoints
-
+    points = np.loadtxt(txt_path, ndmin=2)
+    while len(points) < 4:
+        points = np.vstack([points, points[-1]])
+    return [point.reshape(3, 1) for point in points]
 
 
 class core:
-
-
-    def __init__(self, planner_file_name='motion_planner.py') -> None:
+    def __init__(self, planner_file_name=DEFAULT_PLANNER, *, config=None) -> None:
+        config = config or ControllerConfig(planner=planner_file_name)
+        self.segnet = load_segmentation(config.seg_checkpoint)
         self.pc1 = None
         self.pc2 = None
         self.pc1_origin = None
@@ -185,78 +186,66 @@ class core:
         self.pc2_mask = None
         self.pc2_time = time()
         self.pc1_time = self.pc2_time
-        self.visulization = True
-
+        self.visualization = config.viewer
         self.global_pc1_fg = None
-        ########## NeuPAN相关代码#########
-        self.use_NeuPAN = True
+        self.use_NeuPAN = config.controller == "neupan"
+        if self.use_NeuPAN:
+            sys.path.insert(0, str(NEUPAN))
+            from neupan import neupan
 
-        self.neupan_planner = neupan.init_from_yaml("/home/leomark/Project/grandprix/utils/NeuPAN/example/dyna_obs/acker/planner_carla.yaml")
-        self.txt_path_NeuPAN = 'submit/ref_path_Town03_NeuPAN.txt'
-        # 读取txt
-
-        self.waypoints = load_waypoints(self.txt_path_NeuPAN)
-        self.neupan_planner.update_initial_path_from_waypoints(self.waypoints)
-        self.scaling = 10 # 7.5 
+            self.neupan_planner = neupan.init_from_yaml(
+                str(config.neupan_config), pan=config.pan_options()
+            )
+            self.txt_path_NeuPAN = str(config.neupan_route)
+            self.waypoints = load_waypoints(self.txt_path_NeuPAN)
+            self.neupan_planner.update_initial_path_from_waypoints(self.waypoints)
+        self.scaling = 10
         self.steer = 0
-        #####Visulization#########
         self.pointcloud = o3d.geometry.PointCloud()
-        # 创建一个Visualizer对象
-        if self.visulization:
+        if self.visualization:
             self.vis = o3d.visualization.Visualizer()
-            self.vis.create_window()
-            # 创建一个示例点云
-            # self.pcd = o3d.geometry.PointCloud()
-            # self.pcd.points = o3d.utility.Vector3dVector(np.random.rand(4096, 3))
-            # o3d.visualization.draw_geometries_with_animation_callback([self.pcd], self.update_point_cloud)
-
-            # 将点云添加到Visualizer中
-            # self.vis.add_geometry(self.pcd)
-            # 设置绘制选项
+            if not self.vis.create_window():
+                raise RuntimeError("Unable to open the Open3D window. Try --no-viewer.")
             opt = self.vis.get_render_option()
-            opt.background_color = np.asarray([255, 255, 255])  # 黑色背景
+            opt.background_color = np.asarray([255, 255, 255])
 
-        rospy.init_node('run', anonymous=True)
+        rospy.init_node("run", anonymous=True)
         self.listener = tf.TransformListener()
 
-
-        # information
-        # print(sys.path)
-        txt_path = 'submit/ref_path_Town03.txt'
-        point_array = np.loadtxt(txt_path)
-        self.ref_path_list = [ np.c_[point] for point in point_array] # reference path for vehicle
+        point_array = np.loadtxt(config.route, ndmin=2)
+        self.ref_path_list = [np.c_[point] for point in point_array]
 
         self.robot_state = self.ref_path_list[0].copy()  # robot state: x, y, theta (yaw)
-        self.shape = [4.69, 1.85, 2.87, 1.75]  # length, width, wheelbase, width_wheelbase; All the objects are with this shape
-        self.obstacle_list = []  # list of obstacles states, each obstacle is a (3, 1) matrix (x, y, theta); The shape of the obstacle is same with the robot (self.shape)
-        # Plot Message in rviz
+        self.shape = [4.69, 1.85, 2.87, 1.75]  # length, width, wheelbase, track width
+        self.obstacle_list = []  # Each obstacle stores x, y and yaw as a column vector.
+        # RViz markers
         self.marker_array_car = MarkerArray()  # plot car marker
         self.marker_array_obs = MarkerArray()  # plot obstacle marker
-        self.marker_array_path = MarkerArray() # plot path marker 
+        self.marker_array_path = MarkerArray() # plot path marker
 
         self.path_line = self.generate_path(self.ref_path_list)
 
         self.output_control = CarlaEgoVehicleControl()
 
-        abs_path = '/home/leomark/Project/grandprix/submit/answers/' + planner_file_name
-        planner_class = imp.load_source('planner_class', abs_path)
-        self.mp = planner_class.motion_planner(self.shape, self.ref_path_list)
+        if not self.use_NeuPAN:
+            if config.planner == "motion_planner.py":
+                sys.path.insert(0, str(RDA))
+            planner_class = load_planner(config.planner_path)
+            self.mp = planner_class(self.shape, self.ref_path_list)
 
+        # ROS subscriptions
+        rospy.Subscriber("/carla/ego_vehicle/odometry", Odometry, self.odometry_callback)
 
-        # subscribe
-        rospy.Subscriber("/carla/ego_vehicle/odometry", Odometry, self.odometry_callback)    
-        # rospy.loginfo("Subscribed to /carla/ego_vehicle/odometry")
-        rospy.Subscriber("/carla/ego_vehicle/objects", ObjectArray, self.obstacle_callback) 
-        rospy.Subscriber("/carla/ego_vehicle/lidar", PointCloud2, self.pc_callback) 
+        rospy.Subscriber("/carla/ego_vehicle/objects", ObjectArray, self.obstacle_callback)
+        rospy.Subscriber("/carla/ego_vehicle/lidar", PointCloud2, self.pc_callback)
 
-        # publish
+        # ROS publishers
         self.pub_marker_car = rospy.Publisher('/carla/ego_vehicle/car_marker', MarkerArray, queue_size=1)
-        self.pub_vel = rospy.Publisher('/carla/ego_vehicle/vehicle_control_cmd', CarlaEgoVehicleControl, queue_size=1) 
-        # self.pub_current_path = rospy.Publisher('/carla/ego_vehicle/current_path', Path, queue_size=10)
+        self.pub_vel = rospy.Publisher('/carla/ego_vehicle/vehicle_control_cmd', CarlaEgoVehicleControl, queue_size=1)
+
         self.pub_marker_obs = rospy.Publisher('/carla/ego_vehicle/obs_marker', MarkerArray, queue_size=1)
         self.pub_path = rospy.Publisher('reference_path', Path, queue_size=1)
-        # self.pub_opt_path = rospy.Publisher('opt_path', Path, queue_size=10)
-        # self.pub_bg_velodyne_points = rospy.Publisher('/carla/ego_vehicle/bg_velodyne_points', PointCloud2, queue_size=100)
+
         self.pub_bg_velodyne_points = rospy.Publisher('/carla/ego_vehicle/bg_velodyne_points', PointCloud2, queue_size=100)
         self.pub_fg_velodyne_points = rospy.Publisher('/carla/ego_vehicle/fg_velodyne_points', PointCloud2, queue_size=100)
         self.pub_image = rospy.Publisher('/carla/ego_vehicle/point_cloud_image', Image, queue_size=1)
@@ -264,48 +253,31 @@ class core:
         self.bridge = CvBridge()
 
     def publisher(self):
-        
-        rate = rospy.Rate(50) # 10hz
-
-        while rospy.is_shutdown() is False:
-            # vel  = self.mp.calculate_velocity(self.robot_state, self.obstacle_list)
+        rate = rospy.Rate(50)
+        while not rospy.is_shutdown():
             if self.use_NeuPAN:
-                print("robot_state:",self.robot_state.shape)
-                if self.global_pc1_fg is not None:
-                    self.global_pc1_fg = self.global_pc1_fg[:, :2].T
-                    print("points:",self.global_pc1_fg.shape)
-                vel, info = self.neupan_planner(self.robot_state, self.global_pc1_fg)
-                if self.neupan_planner.dune_points is not None:
-                    print("dune:",self.neupan_planner.dune_points.shape)
-                if self.neupan_planner.nrmp_points is not None:
-                    print("nrmps:",self.neupan_planner.nrmp_points.shape)
-                if self.neupan_planner.opt_trajectory is not None:
-                    print("opt_trajectory:",len(self.neupan_planner.opt_trajectory))
-                if self.neupan_planner.ref_trajectory is not None:
-                    print("ref_trajectory:",len(self.neupan_planner.ref_trajectory))
-                if info['arrive'] == True:
+                # Reuse the full N x 3 scan until the next lidar callback.
+                points = self.global_pc1_fg
+                if points is not None:
+                    points = points[:, :2].T
+                vel, info = self.neupan_planner(self.robot_state, points)
+                if info["arrive"]:
                     throttle = 0
-                    steer = 0
                     self.steer = 0
                 else:
                     throttle = round(vel[0, 0], 2) / self.scaling
-                    steer = - round(vel[1, 0], 2)
+                    steer = -round(vel[1, 0], 2)
                     # 一阶低通滤波
                     alpha = 0.95
                     self.steer = alpha * steer + (1 - alpha) * self.steer
-                vel = np.array([[throttle], 
-                                    [self.steer]])
-                print("action:",vel)
+                vel = np.array([[throttle], [self.steer]])
             else:
-                vel  = self.mp.calculate_velocity(self.robot_state, self.obstacle_list)
-                           
+                vel = self.mp.calculate_velocity(self.robot_state, self.obstacle_list)
+
             self.output_control.throttle = abs(vel[0, 0])
             self.output_control.steer = vel[1, 0]
 
-            if  vel[0, 0]  <  0:
-                 self.output_control.reverse = True
-            else :
-                 self.output_control.reverse = False
+            self.output_control.reverse = bool(vel[0, 0] < 0)
 
             if abs(self.output_control.throttle) <= 0.05:
                 self.output_control.brake = 1.0
@@ -314,7 +286,7 @@ class core:
 
             # publish topic
             self.pub_marker_car.publish(self.marker_array_car)
-            # rospy.loginfo(self.obstacle_list)
+
             self.pub_marker_obs.publish(self.marker_array_obs)
             self.marker_array_obs = MarkerArray()
             self.pub_path.publish(self.path_line)
@@ -323,35 +295,26 @@ class core:
             self.pub_fg_velodyne_points.publish(self.pc1_fg)
             if self.image_msg is not None:
                 self.pub_image.publish(self.image_msg)
-            # print(self.output_control)
-            # rospy.loginfo(vel)
-            # self.pub_vel.publish(self.output_control)
-            # temp_opt_path_list = list(opt_path.T)
-            # opt_path_list = [ np.c_[point]  for point in temp_opt_path_list]
 
-            # opt_path_line = self.generate_path(opt_path_list)
-            # self.pub_opt_path.publish(opt_path_line)
-
-            rospy.loginfo_once("Publish car marker sueccessfully")
-            rospy.loginfo_throttle(2, "Publish Velocity {} sueccessfully".format(vel))
+            rospy.loginfo_once("Publishing car markers")
+            rospy.loginfo_throttle(2, "Published velocity {}".format(vel))
             rate.sleep()
 
             # 更新Visualizer
-            if self.visulization:
-                    # print(self.pc1_origin)
-                    try:
-                        self.pcd = build_pointcloud(np.array(self.pc1_origin), np.array(self.pc1_mask), with_background=True).translate([200, 0.0, 0.0])
-                        self.vis.clear_geometries()
-                        self.vis.add_geometry(self.pcd)
-                        self.vis.poll_events()
-                        self.vis.update_renderer()
-                    except:
-                       continue
+            if self.visualization and self.pc1_origin is not None:
+                try:
+                    self.pcd = build_pointcloud(
+                        np.array(self.pc1_origin), np.array(self.pc1_mask), with_background=True
+                    ).translate([200, 0.0, 0.0])
+                    self.vis.clear_geometries()
+                    self.vis.add_geometry(self.pcd)
+                    self.vis.poll_events()
+                    self.vis.update_renderer()
+                except (AssertionError, RuntimeError, ValueError) as exc:
+                    rospy.logwarn_throttle(2, f"Open3D viewer: {exc}")
 
-    
     def odometry_callback(self, data):
-        # rospy.loginfo("Received odometry message")
-        
+
         self.marker_array_car = MarkerArray()
 
         x = data.pose.pose.position.x
@@ -363,29 +326,24 @@ class core:
         raw = core.quat_to_yaw(quat)
 
         offset = self.shape[2] / 2
-            
+
         self.robot_state[0] = x - offset * cos(raw)
         self.robot_state[1] = y - offset * sin(raw)
         self.robot_state[2] = raw
 
-
-        # 12032881
         # odom_state = np.array([[x], [y], [raw]])
         # try:
         #     (trans,rot) = self.listener.lookupTransform('/map', '/ego_vehicle', rospy.Time(0))
         # except (tf.LookupException, tf.ConnectivityException, tf.ExtrapolationException):
-        #     rospy.loginfo_throttle(1, 'waiting for tf for the tranform from odom to map') 
+        #     rospy.loginfo_throttle(1, 'waiting for tf for the tranform from odom to map')
         # raw = core.quat_to_yaw_list(rot)
         # rot_matrix = np.array([[np.cos(raw), -np.sin(raw)], [np.sin(raw), np.cos(raw)]])
         # trans_matrix = np.array([[trans[0]], [trans[1]]])
 
-        # map_state = np.zeros((3, 1)) 
+        # map_state = np.zeros((3, 1))
         # map_state[0:2] = rot_matrix @ odom_state[0:2] + trans_matrix
         # map_state[2, 0] = odom_state[2, 0] + raw
         # self.robot_state = map_state
-
-
-
 
         marker = Marker()
 
@@ -411,9 +369,8 @@ class core:
 
         self.marker_array_car.markers.append(marker)
 
-
     def obstacle_callback(self, data):
-        # rospy.loginfo("Received obstacle message")
+
         self.marker_array_obs = MarkerArray()
 
         self.obstacle_list = []
@@ -425,8 +382,8 @@ class core:
             pose_z = object_data.pose.position.z
 
             quat = object_data.pose.orientation
-            yaw = core.quat_to_yaw(quat) 
-            if self.calculate_distance((self.robot_state[0],self.robot_state[1]),(pose_x,pose_y)) < 50: # 12032881
+            yaw = core.quat_to_yaw(quat)
+            if self.calculate_distance((self.robot_state[0],self.robot_state[1]),(pose_x,pose_y)) < 50:
                 self.obstacle_list.append(np.array([pose_x, pose_y, yaw]).reshape(3, 1))
 
                 marker = Marker()
@@ -488,22 +445,22 @@ class core:
 
         # translation
         t = centroid_B.T - np.dot(R,centroid_A.T)
-        return R,t
-    # 更新点云的回调函数
+        return R, t
+
     def update_point_cloud(self, vis):
         self.pcd.points = o3d.utility.Vector3dVector(np.random.rand(1000, 3))
         vis.update_geometry(self.pcd)
         return True
-    def pc_callback(self, data): 
+
+    def pc_callback(self, data):
         self.obstacle_list = []
         self.marker_array_obs = MarkerArray()
         self.pc1_time = self.pc2_time
         self.pc2_time = time()
-        pc_time = self.pc2_time - self.pc1_time
         pc = ros_numpy.numpify(data)
-        
+
         pc = ros_numpy.point_cloud2.get_xyz_seg_points(pc, remove_nans=False, dtype=float, nb_points=4096)
-    
+
         if pc is not None:
             mask = pc[:,3]
             pc = pc[:,:3]
@@ -516,12 +473,11 @@ class core:
             self.pc2 = pc
             self.pc2_mask = mask
 
-
-            # 12032881
             try:
-                (trans,rot) = self.listener.lookupTransform('/map','/ego_vehicle',   rospy.Time(0))
+                trans, rot = self.listener.lookupTransform("/map", "/ego_vehicle", rospy.Time(0))
             except (tf.LookupException, tf.ConnectivityException, tf.ExtrapolationException):
-                rospy.loginfo_throttle(1, 'waiting for tf for the tranform from lidar to map') 
+                rospy.loginfo_throttle(1, "Waiting for the lidar-to-map transform")
+                return
             # 将四元数转换为旋转矩阵
             R = tf.transformations.quaternion_matrix(rot)[:3, :3]
 
@@ -531,7 +487,7 @@ class core:
             rot_matrix = np.array([[np.cos(raw), -np.sin(raw)], [np.sin(raw), np.cos(raw)]])
             trans_matrix = np.array([[trans[0]], [trans[1]]])
             # trans_matrix = np.reshape(trans_matrix, (2, 1))
-#################################################################################
+
             if self.pc1 is not None:
                 with torch.no_grad():
 
@@ -542,8 +498,6 @@ class core:
                     # end_time = time()
 
                     # inference_time = end_time - start_time
-                    # print(f"ASF Inference time: {inference_time:.4f} s")
-
 
                     # move_gt_addPC = np.concatenate((self.pc1_origin,np_flow), axis=1)
                     # modelG = GaussianMixture(n_components=2)
@@ -558,29 +512,25 @@ class core:
                     # self.pointcloud.points = o3d.utility.Vector3dVector(self.pc1_origin)
                     # self.pc1_mask = self.pointcloud.cluster_dbscan(eps=2.0, min_points=10)
 
-
-
                     pcs = self.pc1.permute(0, 2, 1).contiguous().cuda()
                     start_time = time()
-                    self.pc1_mask = segnet(pcs, pcs).squeeze(0).cpu().numpy().argmax(1)
+                    self.pc1_mask = self.segnet(pcs, pcs).squeeze(0).cpu().numpy().argmax(1)
                     end_time = time()
 
                     inference_time = end_time - start_time
-                    print(f"OGC Inference time: {inference_time:.4f} s")
+                    rospy.logdebug("OGC inference time: %.4f s", inference_time)
                     bg_label_index = np.argwhere(self.pc1_mask == 21).flatten()
-                    fg_label_index = np.argwhere(self.pc1_mask != 21).flatten()      
+                    fg_label_index = np.argwhere(self.pc1_mask != 21).flatten()
                     pc1_fg = self.pc1_origin[fg_label_index]
                     pc1_fg_mask = self.pc1_mask[fg_label_index]
                     # bg_label_index = np.random.choice(self.pc1_origin.shape[0], 8192, replace=False)
                     pc1_bg = self.pc1_origin[bg_label_index]
-                    
+
                     global_pc1_fg = ( t+ R @ (pc1_fg.T)).T
                     self.global_pc1_fg = global_pc1_fg
                     # self.global_pc1_fg = pc1_fg.T
                     global_pc1_bg = (t+ R @ (pc1_bg.T)).T
                     # global_pc1_bg = pc1_bg
-                    
-
 
                     # input_dict = {
                     #     'points': self.pc1_origin,
@@ -592,41 +542,37 @@ class core:
                     # pred_dicts, _ = tracknet.forward(data_dict)
                     # pred_boxes = pred_dicts[0]['pred_boxes'].cpu()
 
-            
-
-
                 # pcds = []
                 # pcds.append(build_pointcloud(np.array(self.pc1_origin), np.array(self.pc1_mask), with_background=True).translate([200, 0.0, 0.0]))
                 # o3d.visualization.draw_geometries(pcds)
                 self.pcd = build_pointcloud(np.array(self.pc1_origin), np.array(self.pc1_mask), with_background=True).translate([200, 0.0, 0.0])
                 pc_image = self.convert_point_cloud_to_image(self.pcd)
                 self.image_msg = self.bridge.cv2_to_imgmsg(pc_image, encoding="bgr8")
-#########################################################################################
+
                 pc1 = pc1_fg
                 for i, m in enumerate(np.unique(pc1_fg_mask)):
                     if m != -1:
                         m_idx = np.where(pc1_fg_mask == m)
-                        
+
                         m_xyz = pc1[m_idx]
                         m_xy = m_xyz[:,:2]
-                        
+
                         global_m_xy = trans_matrix + rot_matrix @ (m_xy.T)
-                        # print(global_m_xy.shape)
+
                         global_rect = cv2.minAreaRect((global_m_xy.T).astype(np.float32))
                         global_box = cv2.boxPoints(global_rect)
                         area = cv2.contourArea(global_box)
                         x, y, w, h, theta = global_rect[0][0], global_rect[0][1], global_rect[1][0], global_rect[1][1], global_rect[2]
                         if area < 10:
                             global_vertices = global_box.T
-                            
+
                             # np_flow = (trans_matrix + rot_matrix @ (np_flow[:,:2].T)).T
-                            # m_xy_vel = (np_flow[m_idx].mean(axis = 0) / 0.02)                
-                                        
+                            # m_xy_vel = (np_flow[m_idx].mean(axis = 0) / 0.02)
+
                             m_xy_vel  = [0, 0]
-                            
-                            
+
                             # self.obstacle_list.append(self.mp.get_obs_tuple(x, y, theta, w+0.5, h+0.5, m_xy_vel))
-                            #####Visulization#########
+                            # Optional RViz markers.
                             # z = m_xyz [:,2].mean()
                             # marker = Marker()
                             # marker.header.frame_id = 'map'
@@ -648,8 +594,8 @@ class core:
                             # marker.pose.orientation = self.mp.yaw_to_quat(theta+raw)
 
                             # self.marker_array_obs.markers.append(marker)
-# #################################################################################
-#################pcrcnn#########################################################
+
+                # Optional PointRCNN detections.
                 # for i, m in enumerate(pred_boxes):
                 #     x, y, z, w, h, l, theta = m[0], m[1], m[2], m[3], m[4], m[5], m[6]
                 #     m_xy = np.array([[x,y]])
@@ -657,8 +603,7 @@ class core:
                 #     theta = theta + raw
                 #     m_xy_vel  = [0, 0]
                 #     self.obstacle_list.append(self.mp.get_obs_tuple(x, y, theta, w+0.5, h+0.5, m_xy_vel))
-                            
-        
+
                 #     #####Visulization#########
                 #     marker = Marker()
                 #     marker.header.frame_id = 'map'
@@ -683,9 +628,8 @@ class core:
                 #     marker.pose.orientation = self.mp.yaw_to_quat(theta)
 
                 #     self.marker_array_obs.markers.append(marker)
-# #################################################################################
-        
-                ######################################## 用于发出点云 12032881#############################################
+
+                # Publish background and foreground point clouds.
 
                 # self.pc1_bg.header.stamp = rospy.get_rostime()
                 # self.pc1_bg.header.frame_id = 'map'
@@ -709,22 +653,18 @@ class core:
                 # self.pc1_bg.data = np.asarray(global_pc1_bg, np.float32).tobytes()
 
                 # 确保global_pc1_bg形状为(N, 4)
-                
+
                 if global_pc1_bg.shape[1] != 4:
                     # 如果需要，可以添加默认的intensity值（如1.0）
                     intensity = np.ones((global_pc1_bg.shape[0], 1))
                     global_pc1_bg = np.hstack((global_pc1_bg, intensity))
-                # global_pc1_bg = self.upsample_point_cloud(global_pc1_bg, 8192)
-                self.pc1_bg = self.create_point_cloud_msg(global_pc1_bg)
-
-                if self.global_pc1_fg.shape[1] != 4:
+                if global_pc1_fg.shape[1] != 4:
                     # 如果需要，可以添加默认的intensity值（如1.0）
                     intensity = np.ones((global_pc1_fg.shape[0], 1))
                     global_pc1_fg = np.hstack((global_pc1_fg, intensity))
-                # global_pc1_bg = self.upsample_point_cloud(global_pc1_bg, 8192)
                 self.pc1_bg = self.create_point_cloud_msg(global_pc1_bg)
                 self.pc1_fg = self.create_point_cloud_msg(global_pc1_fg)
-                # self.pc1_bg = data
+
     @staticmethod
     def upsample_point_cloud(points, target_num_points):
         """
@@ -741,8 +681,7 @@ class core:
         additional_points = points[indices]
         upsampled_points = np.vstack((points, additional_points))
 
-        return upsampled_points                  
-
+        return upsampled_points
 
     @staticmethod
     def create_point_cloud_msg(points, frame_id='map'):
@@ -785,10 +724,9 @@ class core:
 
         return path
 
-
     @staticmethod
     def quat_to_yaw(quater):
-        
+
         w = quater.w
         x = quater.x
         y = quater.y
@@ -797,10 +735,10 @@ class core:
         raw = atan2(2* ( w*z + x *y), 1 - 2 * (pow(z, 2) + pow(y, 2)))
 
         return raw
-    
+
     @staticmethod
     def quat_to_yaw_list(quater):
-         
+
         x = quater[0]
         y = quater[1]
         z = quater[2]
@@ -809,16 +747,16 @@ class core:
         raw = atan2(2* ( w*z + x *y), 1 - 2 * (pow(z, 2) + pow(y, 2)))
 
         return raw
-    
+
     @staticmethod
     def calculate_distance(point1, point2):
         """
         计算两个点之间的欧几里得距离。
-        
+
         参数:
         point1 (tuple): 第一个点的坐标 (x1, y1)。
         point2 (tuple): 第二个点的坐标 (x2, y2)。
-        
+
         返回:
         float: 两个点之间的距离。
         """
@@ -826,7 +764,6 @@ class core:
         x2, y2 = point2
         distance = math.sqrt((x2 - x1)**2 + (y2 - y1)**2)
         return distance
-
 
     # @staticmethod
     # def convert_point_cloud_to_image(pcd, resolution = 0.1):
@@ -856,7 +793,7 @@ class core:
     #     valid_colors = colors[valid_indices]
 
     #     birdseye_image[y_indices, x_indices] = (valid_colors * 255).astype(np.uint8)
-        
+
     #     return birdseye_image
     @staticmethod
     def convert_point_cloud_to_image(pcd, resolution=0.1, width=1000, height=1000, point_size=5):
@@ -887,9 +824,7 @@ class core:
 
         # 保存图像到内存中
         fig.canvas.draw()
-        image = np.frombuffer(fig.canvas.tostring_rgb(), dtype=np.uint8)
-        image = image.reshape(fig.canvas.get_width_height()[::-1] + (3,))
+        image = np.asarray(fig.canvas.buffer_rgba())[:, :, :3].copy()
         plt.close(fig)
-        
+
         return image
-    

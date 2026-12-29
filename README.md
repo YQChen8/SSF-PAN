@@ -1,20 +1,26 @@
 # SSF-PAN
 
-**IEEE Robotics and Automation Letters · 2025** &nbsp; · &nbsp; [Paper](https://arxiv.org/abs/2501.16754) &nbsp; · &nbsp; [Perception and planning](submit/core.py) &nbsp; · &nbsp; [CARLA bridge](bridge/src/carla_ros_bridge/launch/test.launch)
+**Semantic Scene Flow-Based Perception for Autonomous Navigation in Traffic Scenarios**
 
-SSF-PAN uses semantic scene flow to detect moving vehicles and plan a path through traffic without a prior map. This repository contains the CARLA and ROS simulation setup for studying how perception affects navigation.
+[IEEE Robotics and Automation Letters · 10(11), 12173–12180, 2025](https://doi.org/10.1109/LRA.2025.3619749) · [Free PDF](https://arxiv.org/pdf/2501.16754) · [DBLP](https://dblp.org/rec/journals/ral/ChenZHZ25) · [CARLA setup](#prepare-the-simulation)
+
+When a vehicle moves through traffic, both its own motion and the motion of nearby vehicles change the LiDAR scan. SSF-PAN refines scene flow and motion segmentation in turn. Static points support odometry, while moving points tell the planner which obstacles to avoid.
+
+[![The SSF-PAN system routes static points to odometry and dynamic obstacles to the planner in CARLA](assets/ssf-pan-system.png)](https://arxiv.org/html/2501.16754v1)
+
+*Figure 2 of the [preprint](https://arxiv.org/html/2501.16754v1). The feedback loop connects perception to vehicle motion. This repository contains the CARLA simulation and controller. The [SSF-SLAM companion repository](https://github.com/YQChen8/SSF-SLAM) covers the odometry and mapping experiments in Section V-A.*
 
 ## Explore the implementation
 
 | Component | Where to start |
 | --- | --- |
-| ROS controller | [run.py](submit/run.py) loads a planner from [answers](submit/answers). [core.py](submit/core.py) processes sensor data and publishes vehicle commands. |
+| ROS controller | [run.py](submit/run.py) selects NeuPAN or a planner from [answers](submit/answers). [core.py](submit/core.py) processes sensor data and publishes vehicle commands. |
 | 3D perception | [Segmentation model](utils/OGC/models/segnet_carla.py) and [TFlow](utils/ActiveSceneFlow_CARLA/SceneFlowEstmation/TFlowV3_Occlussion.py) |
 | Navigation | [NeuPAN](utils/NeuPAN) and its [CARLA configuration](utils/NeuPAN/example/dyna_obs/acker/planner_carla.yaml) |
 | Simulation | [ROS bridge](bridge) and [traffic generator](testing/vehicle_random_generate.py) |
 
 > [!NOTE]
-> The checked-in controller loads the segmentation checkpoint and enables NeuPAN. The TFlow model initialization is commented out. The default run therefore exercises a specific controller configuration. See the paper for the full scene-flow experiments.
+> The default controller sends OGC foreground points to NeuPAN. This run uses segmentation only. TFlow is inactive. See the paper for the scene-flow experiments.
 
 ## Prepare the simulation
 
@@ -24,34 +30,52 @@ The original challenge environment uses Ubuntu 20.04, [ROS Noetic](https://wiki.
 git clone https://github.com/YQChen8/SSF-PAN.git
 cd SSF-PAN
 source /opt/ros/noetic/setup.bash
-sudo apt-get install ros-noetic-carla-msgs ros-noetic-ackermann-msgs ros-noetic-derived-object-msgs
-python -m pip install numpy cvxpy transforms3d pygame empy catkin-pkg rospkg
+sudo apt-get install ros-noetic-carla-msgs ros-noetic-ackermann-msgs ros-noetic-derived-object-msgs ros-noetic-cv-bridge
+python3 -m pip install numpy cvxpy ecos transforms3d pygame empy catkin-pkg rospkg
 ```
 
-For the perception and planning modules, use a CUDA-enabled PyTorch build compatible with [NeuPAN's dependencies](utils/NeuPAN/pyproject.toml). Install Open3D, OpenCV and the [OGC requirements](utils/OGC/requirements.txt). Build the [OGC PointNet++ extension](utils/OGC/pointnet2/setup.py) with a matching CUDA toolkit. The TFlow import also expects `lib.pointnet2_utils` from the [ActiveSceneFlow environment](utils/ActiveSceneFlow_CARLA).
+Optional [3DTrans visualizations](https://github.com/PJLab-ADG/3DTrans/tree/master/docs) are hosted upstream. The simulation and offline tests do not depend on Git LFS.
+
+Install a CUDA-enabled PyTorch build compatible with [NeuPAN](utils/NeuPAN/pyproject.toml) and your CUDA toolkit. Install [OGC's dependencies](utils/OGC/requirements.txt) and build its [PointNet++ extension](utils/OGC/pointnet2/setup.py) in the same Python environment.
 
 ```bash
-python -m pip install open3d opencv-python matplotlib -r utils/OGC/requirements.txt
-(cd utils/OGC/pointnet2 && python setup.py install)
+python3 -m pip install open3d opencv-python matplotlib -r utils/OGC/requirements.txt
+python3 -m pip install cvxpylayers rich dill gctl==1.2 colorama
+(cd utils/OGC/pointnet2 && python3 setup.py install)
 ```
 
-### Match the paths and map to your machine
+### Configure the simulation
 
-Set the following environment variables in each terminal that uses the simulator or controller. Run the block from the SSF-PAN repository root.
+Run this block from the checkout root in each terminal. Set `CARLA_ROOT` to your simulator directory. The controller locates the bundled Python modules, routes and checkpoints relative to the checkout.
 
 ```bash
 source /opt/ros/noetic/setup.bash
 export CARLA_ROOT=/absolute/path/to/carla
 export PROJECT="$PWD"
 export CARLA_EGG="$CARLA_ROOT/PythonAPI/carla/dist/carla-0.9.13-py3.8-linux-x86_64.egg"
-export PYTHONPATH="$CARLA_EGG:$CARLA_ROOT/PythonAPI/carla:$PROJECT/utils/NeuPAN:$PROJECT/utils/OGC/utils:$PROJECT/utils/OGC:$PYTHONPATH"
+export PYTHONPATH="$CARLA_EGG:$CARLA_ROOT/PythonAPI/carla:${PYTHONPATH:-}"
 ```
 
-Before launching, adjust these settings in your local checkout.
+The bridge [launch file](bridge/src/carla_ros_bridge/launch/test.launch) defaults to `grandprix`. The commands below use `Town03` to match the two bundled routes. Check the spawn point and the `vehicle.invs.mocam` blueprint in [car.json](bridge/src/carla_spawn_objects/config/car.json) against the vehicles available in your simulator. The optional traffic generator uses a separate fixed spawn point.
 
-1. In [core.py](submit/core.py), point the absolute import paths at `utils/ros_numpy/src`, `utils/ActiveSceneFlow_CARLA/SceneFlowEstmation` and `utils/OGC` under your checkout. Update the paths to the planner YAML and `submit/answers/` as well.
-2. In [planner_carla.yaml](utils/NeuPAN/example/dyna_obs/acker/planner_carla.yaml), set `dune_checkpoint` to the absolute path of `utils/NeuPAN/example/model/carla_default/model_10000.pth`. The segmentation model loads `utils/OGC/ckpt/best.pth.tar` relative to the repository root.
-3. The [launch file](bridge/src/carla_ros_bridge/launch/test.launch) defaults to `grandprix`. The controller reads [Town03 waypoints](submit/ref_path_Town03.txt) and a [Town03 NeuPAN route](submit/ref_path_Town03_NeuPAN.txt). Use a town, spawn point and route files that describe the same course.
+### Check the controller before starting CARLA
+
+```bash
+python3 submit/run.py --help
+python3 submit/run.py --check
+```
+
+The read-only check validates route columns, input files, the NeuPAN checkpoint path and Python module discovery for the selected controller. It exits with status 1 if an input is missing. It does not start ROS, import your planner, load weights or test GPU and simulator compatibility. Use the same controller and path flags for the check and the run.
+
+| Option | Default input |
+| --- | --- |
+| `--route` | [Town03 reference path](submit/ref_path_Town03.txt) for both controllers |
+| `--neupan-route` | [Town03 initial path](submit/ref_path_Town03_NeuPAN.txt) for NeuPAN |
+| `--neupan-config` | [NeuPAN CARLA YAML](utils/NeuPAN/example/dyna_obs/acker/planner_carla.yaml) |
+| `--seg-checkpoint` | `utils/OGC/ckpt/best.pth.tar` |
+| `--dune-checkpoint` | `pan.dune_checkpoint` in the YAML, resolved under `utils/NeuPAN` when relative |
+
+Command-line paths are relative to your working directory. The `-f` option takes a trusted Python filename in [submit/answers](submit/answers). The launcher reads the YAML without editing it.
 
 ## Run CARLA and ROS
 
@@ -77,18 +101,21 @@ If ROS cannot execute the [bridge node](bridge/src/carla_ros_bridge/src/carla_ro
 
 **Terminal 3 · Controller**
 
-Pass the filename explicitly. The default filename in `run.py` differs from the examples in `submit/answers/`.
+Start the default NeuPAN controller with the Open3D viewer. Add `--no-viewer` to skip the window while keeping the ROS publishers active.
 
 ```bash
 cd "$PROJECT"
 source bridge/devel/setup.bash
-python submit/run.py -f example_motion_planner_mpc.py
+python3 submit/run.py
 ```
 
-The `-f` option selects the module to load. To use that module for control, set `self.use_NeuPAN = False` in your local `core.py`. The constructor still initializes NeuPAN. Choose the [MPC example](submit/answers/example_motion_planner_mpc.py), [pure pursuit example](submit/answers/example_motion_planner_purepursuit.py) or your [custom planner](submit/answers/motion_planner.py).
+Use `--controller planner` to run the [MPC example](submit/answers/example_motion_planner_mpc.py) or select another file with `-f`. The [pure pursuit example](submit/answers/example_motion_planner_purepursuit.py) and [RDA planner](submit/answers/motion_planner.py) are alternatives. The RDA planner also needs `pathos`. Both controller modes run the OGC perception pipeline. The planner mode skips NeuPAN entirely.
 
 ```bash
-python submit/run.py -f example_motion_planner_purepursuit.py
+python3 submit/run.py --controller planner --check
+python3 submit/run.py --controller planner
+# Or choose pure pursuit
+python3 submit/run.py --controller planner -f example_motion_planner_purepursuit.py
 ```
 
 **Optional · Add traffic**
@@ -96,7 +123,19 @@ python submit/run.py -f example_motion_planner_purepursuit.py
 Run the following from the project root in another configured terminal. [CONTROL_MODE](testing/vehicle_random_generate.py) selects how the additional vehicle moves.
 
 ```bash
-python testing/vehicle_random_generate.py
+python3 testing/vehicle_random_generate.py
+```
+
+### Earlier controller variants
+
+The older `core_*.py` experiments are kept for reference. The PointRCNN variants need an external checkpoint. Set `SSF_PAN_POINTRCNN_CHECKPOINT` to that file. These experiments have separate dependency and model-loading assumptions, including a PointNet++ module outside the default setup. Use [run.py](submit/run.py) for the supported simulation entry point. The offline checks do not validate predictions from the legacy models.
+
+## Offline tests
+
+From the checkout root, run the launcher and callback tests with Python 3.8 or newer. Install PyYAML for the NeuPAN configuration test. The tests use temporary files and stand-ins for ROS, CUDA and the simulator.
+
+```bash
+python3 -B -m unittest discover -s tests -v
 ```
 
 ## Grand Prix Metaverse Autonomous Driving Challenge

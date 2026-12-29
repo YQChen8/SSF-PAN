@@ -1,8 +1,10 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from pathlib import Path
 import sys
-sys.path.append('/home/leomark/Project/grandprix/utils/OGC/utils')
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "utils"))
 from nn_util import Seq
 from pointnet2_util import PointnetFPModule, PointnetSAModuleMSG, PointnetSAModule
 from transformer_util import MaskFormerHead

@@ -277,13 +277,13 @@ We report the **zero-shot** cross-dataset (Waymo-to-nuScenes) adaptation results
 <details>
 <summary>Visualization Demo</summary>
   
-  - [Waymo Sequence-level Visualization Demo1](docs/seq_demo_waymo_bev.gif)
+  - [Waymo Sequence-level Visualization Demo1](https://github.com/PJLab-ADG/3DTrans/blob/master/docs/seq_demo_waymo_bev.gif)
 
-  - [Waymo Sequence-level Visualization Demo2](docs/seq_demo_waymo_fp.gif)
+  - [Waymo Sequence-level Visualization Demo2](https://github.com/PJLab-ADG/3DTrans/blob/master/docs/seq_demo_waymo_fp.gif)
 
-  - [nuScenes Sequence-level Visualization Demo](docs/seq_demo_nusc.gif)
+  - [nuScenes Sequence-level Visualization Demo](https://github.com/PJLab-ADG/3DTrans/blob/master/docs/seq_demo_nusc.gif)
 
-  - [ONCE Sequence-level Visualization Demo](docs/seq_demo_once.gif)
+  - [ONCE Sequence-level Visualization Demo](https://github.com/PJLab-ADG/3DTrans/blob/master/docs/seq_demo_once.gif)
 </details>
 
 ## Acknowledge

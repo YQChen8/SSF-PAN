@@ -13,12 +13,20 @@ import imp
 from geometry_msgs.msg import PoseStamped
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs import point_cloud2 
-sys.path.insert(0, '/home/leomark/Project/grandprix/utils/ros_numpy/src')
+import os
+from pathlib import Path as FilePath
+
+_SUBMIT = FilePath(__file__).resolve().parent
+_UTILS = _SUBMIT.parent / "utils"
+_FLOW = _UTILS / "ActiveSceneFlow_CARLA" / "SceneFlowEstmation"
+_OGC = _UTILS / "OGC"
+
+sys.path.insert(0, str(_UTILS / "ros_numpy" / "src"))
 import ros_numpy
 import threading
-sys.path.append('/home/leomark/Project/grandprix/utils/ActiveSceneFlow_CARLA/SceneFlowEstmation')
-sys.path.append('/home/leomark/Project/grandprix/utils/OGC')
-import os
+sys.path.append(str(_FLOW))
+sys.path.append(str(_OGC))
+sys.path.append(str(_UTILS / "RDA_planner"))
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "max_split_size_mb:32"
 from TFlowV3_Occlussion import TFlow
 from models.segnet_carla import MaskFormer3D
@@ -34,10 +42,9 @@ from sklearn.cluster import DBSCAN
 from sklearn.mixture import GaussianMixture
 
 net = TFlow(npoint=8192).cuda()
-model_path = 'utils/ActiveSceneFlow_CARLA/SceneFlowEstmation/model.best.t7'
-if not os.path.exists(model_path):
-    print("can't find pretrained model")
-    exit()
+model_path = str(_FLOW / "model.best.t7")
+if not os.path.isfile(model_path):
+    raise FileNotFoundError(f"Missing TFlow checkpoint: {model_path}")
 net_dict = net.state_dict()
 pretrained_dict = torch.load(model_path)
 
@@ -56,7 +63,7 @@ segnet = MaskFormer3D(n_slot=32,
                         transformer_embed_dim=128,
                         transformer_input_pos_enc=False).cuda()
 
-segnet.load_state_dict(torch.load('utils/OGC/ckpt/best.pth.tar')['model_state'])
+segnet.load_state_dict(torch.load(str(_OGC / "ckpt" / "best.pth.tar"))['model_state'])
 segnet.cuda().eval()
 
 
@@ -124,7 +131,7 @@ class core:
 
         # information
         # print(sys.path)
-        txt_path = 'submit/ref_path_Town03.txt'
+        txt_path = str(_SUBMIT / "ref_path_Town03.txt")
         point_array = np.loadtxt(txt_path)
         self.ref_path_list = [ np.c_[point] for point in point_array] # reference path for vehicle
 
@@ -140,7 +147,7 @@ class core:
 
         self.output_control = CarlaEgoVehicleControl()
 
-        abs_path = '/home/leomark/Project/grandprix/submit/answers/' + planner_file_name
+        abs_path = str(_SUBMIT / "answers" / planner_file_name)
         planner_class = imp.load_source('planner_class', abs_path)
         self.mp = planner_class.motion_planner(self.shape, self.ref_path_list)
 

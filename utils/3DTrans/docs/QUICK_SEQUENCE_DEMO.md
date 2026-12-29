@@ -39,6 +39,4 @@ Here `${POINT_CLOUD_DATA}` can be in any of the following format:
 
 Then you could see the groundtruth results with visualized point cloud as follows:
 
-<p align="center">
-  <img src="sequence_demo.gif" width="99%">
-</p>
+[View the animated sequence demo in the original 3DTrans repository](https://github.com/PJLab-ADG/3DTrans/blob/master/docs/sequence_demo.gif)

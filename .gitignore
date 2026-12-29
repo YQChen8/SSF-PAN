@@ -37,3 +37,15 @@ utils/OGC/pointnet2/build/
 
 # logs
 *.log
+
+# Machine-specific build products, IDE files and run logs
+*.egg-info/
+*.egg
+.vscode/
+.idea/
+.pytest_cache/
+.env
+.env.*
+wget-log*
+/result/00/pose00unoptimized_*.csv
+/frames.gv

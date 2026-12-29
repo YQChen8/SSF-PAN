@@ -6,6 +6,8 @@
 
 When a vehicle moves through traffic, both its own motion and the motion of nearby vehicles change the LiDAR scan. SSF-PAN refines scene flow and motion segmentation in turn. Static points support odometry, while moving points tell the planner which obstacles to avoid.
 
+> **Licenses vary by component.** The [root license](LICENSE.md) is MIT. NeuPAN uses GPLv3 or later, and OGC uses CC BY-NC-SA 4.0. [Review third-party code and model notices](THIRD_PARTY.md).
+
 [![The SSF-PAN system routes static points to odometry and dynamic obstacles to the planner in CARLA](assets/ssf-pan-system.png)](https://arxiv.org/html/2501.16754v1)
 
 *Figure 2 of the [preprint](https://arxiv.org/html/2501.16754v1). The feedback loop connects perception to vehicle motion. This repository contains the CARLA simulation and controller. The [SSF-SLAM companion repository](https://github.com/YQChen8/SSF-SLAM) covers the odometry and mapping experiments in Section V-A.*

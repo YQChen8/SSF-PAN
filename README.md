@@ -1,16 +1,19 @@
 # SSF-PAN
 
-**Semantic Scene Flow-Based Perception for Autonomous Navigation in Traffic Scenarios**
+**SSF-PAN: Semantic Scene Flow-Based Perception for Autonomous Navigation in Traffic Scenarios**
 
-[IEEE Robotics and Automation Letters · 10(11), 12173–12180, 2025](https://doi.org/10.1109/LRA.2025.3619749) · [Free PDF](https://arxiv.org/pdf/2501.16754) · [DBLP](https://dblp.org/rec/journals/ral/ChenZHZ25) · [CARLA setup](#prepare-the-simulation)
+[IEEE Robotics and Automation Letters · 10(11), 12173–12180, 2025](https://doi.org/10.1109/LRA.2025.3619749) · [Free PDF](https://arxiv.org/pdf/2501.16754) · [Bibliographic record](https://dblp.dagstuhl.de/rec/journals/ral/ChenZHZ25.html) · [BibTeX](https://dblp.dagstuhl.de/rec/journals/ral/ChenZHZ25.html?view=bibtex) · [CARLA setup](#prepare-the-simulation)
 
-When a vehicle moves through traffic, both its own motion and the motion of nearby vehicles change the LiDAR scan. SSF-PAN refines scene flow and motion segmentation in turn. Static points support odometry, while moving points tell the planner which obstacles to avoid.
+This is the main repository for the **SSF-PAN** paper. When a vehicle moves through traffic, both its own motion and the motion of nearby vehicles change the LiDAR scan. SSF-PAN refines scene flow and motion segmentation in turn. Static points support odometry, while moving points tell the planner which obstacles to avoid.
 
 > **Licenses vary by component.** The [root license](LICENSE.md) is MIT. NeuPAN uses GPLv3 or later, and OGC uses CC BY-NC-SA 4.0. [Review third-party code and model notices](THIRD_PARTY.md).
 
 [![The SSF-PAN system routes static points to odometry and dynamic obstacles to the planner in CARLA](assets/ssf-pan-system.png)](https://arxiv.org/html/2501.16754v1)
 
-*Figure 2 of the [preprint](https://arxiv.org/html/2501.16754v1). The feedback loop connects perception to vehicle motion. This repository contains the CARLA simulation and controller. The [SSF-SLAM companion repository](https://github.com/YQChen8/SSF-SLAM) covers the odometry and mapping experiments in Section V-A.*
+*Figure 2 of the [preprint](https://arxiv.org/html/2501.16754v1). The feedback loop connects perception to vehicle motion.*
+
+- **Navigation and perception** · This repository contains the CARLA simulation and controller.
+- **Odometry and mapping** · [SSF-SLAM](https://github.com/YQChen8/SSF-SLAM) contains the ROS code for [Section V-A](https://arxiv.org/html/2501.16754v1#S5.SS1) of SSF-PAN.
 
 ## Explore the implementation
 

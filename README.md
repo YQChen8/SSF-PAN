@@ -8,9 +8,9 @@ This is the main repository for the **SSF-PAN** paper. When a vehicle moves thro
 
 > **Licenses vary by component.** The [root license](LICENSE.md) is MIT. NeuPAN uses GPLv3 or later, and OGC uses CC BY-NC-SA 4.0. [Review third-party code and model notices](THIRD_PARTY.md).
 
-[![The SSF-PAN system routes static points to odometry and dynamic obstacles to the planner in CARLA](assets/ssf-pan-system.png)](https://arxiv.org/html/2501.16754v1)
+[![SSF-PAN graphical abstract showing LiDAR scene flow, obstacle segmentation, the ROS and CARLA navigation loop, and an overtaking maneuver](assets/ssf-pan-preview.png)](assets/ssf-pan-graphical-abstract.png)
 
-*Figure 2 of the [preprint](https://arxiv.org/html/2501.16754v1). The feedback loop connects perception to vehicle motion.*
+[Full-resolution graphical abstract](assets/ssf-pan-graphical-abstract.png) · [System diagram from Figure 2](assets/ssf-pan-system.png) · [Full text](https://arxiv.org/html/2501.16754v1)
 
 - **Navigation and perception** · This repository contains the CARLA simulation and controller.
 - **Odometry and mapping** · [SSF-SLAM](https://github.com/YQChen8/SSF-SLAM) contains the ROS code for [Section V-A](https://arxiv.org/html/2501.16754v1#S5.SS1) of SSF-PAN.
